@@ -7,14 +7,18 @@ export function clampPercent(value: number): number {
 }
 
 /** Thresholds always follow consumption, even when the geometry shows what remains. */
-export function usageTone(percentUsed: number, theme: PluginTheme): string {
+export function usageTone(
+  percentUsed: number,
+  theme: PluginTheme,
+  baseColor = theme.colors.accent,
+): string {
   if (percentUsed > 90) {
     return theme.colors.statusDanger;
   }
   if (percentUsed >= 70) {
     return theme.colors.statusWarning;
   }
-  return theme.colors.accent;
+  return baseColor;
 }
 
 export interface UsageMeterProps {
@@ -36,6 +40,11 @@ export interface UsageMeterProps {
    * darker to keep the groove visible.
    */
   trackColor?: string;
+  /** Custom ring geometry for concentric gauges. */
+  ringSize?: number;
+  ringStroke?: number;
+  toneColor?: string;
+  accessibilityLabel?: string;
   theme: PluginTheme;
   compact: boolean;
 }
@@ -126,16 +135,20 @@ export function UsageMeter({
   style = "bar",
   scale = "card",
   trackColor,
+  ringSize: customRingSize,
+  ringStroke: customRingStroke,
+  toneColor,
+  accessibilityLabel,
   theme,
   compact,
 }: UsageMeterProps) {
   const fillPercent = clampPercent(percentFilled);
   const pace = pacePercent === null ? null : clampPercent(pacePercent);
-  const tone = usageTone(percentUsed, theme);
+  const tone = toneColor ?? usageTone(percentUsed, theme);
   const rail = scale === "rail";
   const barHeight = rail ? 4 : compact ? 4 : 6;
-  const ringSize = rail ? 14 : compact ? 42 : 50;
-  const ringStroke = rail ? 3 : compact ? 5 : 6;
+  const ringSize = customRingSize ?? (rail ? 14 : compact ? 42 : 50);
+  const ringStroke = customRingStroke ?? (rail ? 3 : compact ? 5 : 6);
   const track = trackColor ?? theme.colors.surface2;
   const styles = useMemo(
     () => createStyles(theme, tone, { barHeight, ringSize, ringStroke, track }),
@@ -189,7 +202,7 @@ export function UsageMeter({
   if (style === "ring") {
     return (
       <View
-        accessibilityLabel={`${percentFilled}% filled`}
+        accessibilityLabel={accessibilityLabel ?? `${percentFilled}% filled`}
         accessibilityRole="progressbar"
         style={styles.ring}
       >

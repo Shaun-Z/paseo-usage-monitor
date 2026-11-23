@@ -45,7 +45,9 @@ import {
   type UsageWindow,
 } from "../shared/limits.shared";
 import { CodexBankedResetAction } from "./codex-reset.client";
-import { UsageMeter, clampPercent } from "./meter.client";
+import { UsageMeter, clampPercent, usageTone } from "./meter.client";
+import { seriesColor } from "../shared/palette.shared";
+import { pairQuotaRings, type QuotaRingPair } from "../shared/quota-rings.shared";
 import { isDashboardVisible } from "../shared/pills.shared";
 import { UsageHistorySurface } from "./history.client";
 import { setTooltipTitle, TooltipPressable as Pressable } from "./tooltip.client";
@@ -55,6 +57,7 @@ const USAGE_CONFIG_QUERY_KEY = ["usage-config"];
 export const EM_DASH = "—";
 const DAY_MS = 86_400_000;
 const MIN_CARD_WIDTH = 260;
+const RING_METER_STYLE = "ring" as const;
 /**
  * Reordering and resizing are pointer gestures by design — the user asked for
  * drag and drop rather than a row of buttons. These actions keep both reachable
@@ -338,6 +341,11 @@ export interface UsageStyles {
   readingCell4: ViewStyle;
   rows: ViewStyle;
   row: ViewStyle;
+  pairedRow: ViewStyle;
+  pairedRing: ViewStyle;
+  innerRing: ViewStyle;
+  pairedDetails: ViewStyle;
+  legendDot: ViewStyle;
   rowHeader: ViewStyle;
   rowTitle: ViewStyle;
   rowLabel: TextStyle;
@@ -550,6 +558,66 @@ export function QuotaRow({
   );
 }
 
+export function PairedQuotaRow({ pair, ...chrome }: UsageRowChrome & { pair: QuotaRingPair }) {
+  const { theme, compact, display, now, styles } = chrome;
+  const valueMode = display.value ?? "used";
+  const readings = [pair.outer, pair.inner];
+  const colors = [
+    usageTone(pair.outer.percent, theme),
+    usageTone(pair.inner.percent, theme, seriesColor(theme, 1, 3)),
+  ];
+  return (
+    <View style={styles.pairedRow}>
+      <View style={styles.pairedRing}>
+        {readings.map((reading, index) => {
+          const percent = reading.percent;
+          const pace = quotaPacePercent(reading.window, now);
+          return (
+            <View key={reading.id} style={index === 0 ? undefined : styles.innerRing}>
+              <UsageMeter
+                percentUsed={percent}
+                percentFilled={valueMode === "used" ? percent : 100 - percent}
+                pacePercent={pace === null || valueMode === "used" ? pace : 100 - pace}
+                style={RING_METER_STYLE}
+                ringSize={index === 0 ? undefined : compact ? 28 : 34}
+                ringStroke={compact ? 4 : 5}
+                toneColor={colors[index]}
+                accessibilityLabel={`${index === 0 ? "Outer 5h" : "Inner weekly"}: ${formatQuotaValue(reading, valueMode)}`}
+                theme={theme}
+                compact={compact}
+              />
+            </View>
+          );
+        })}
+      </View>
+      <View style={styles.pairedDetails}>
+        {readings.map((reading, index) => {
+          const windowLabel = index === 0 ? "5h" : "Weekly";
+          const resetHint = formatWhenHint("Resets", reading.window?.resetsAt ?? null, now);
+          const label = /^(session|5h|weekly)$/i.test(reading.label) ? windowLabel : reading.label;
+          return (
+            <View key={reading.id} style={styles.row}>
+              <View style={styles.rowHeader}>
+                <View style={styles.rowTitle}>
+                  <View style={[styles.legendDot, { backgroundColor: colors[index] }]} />
+                  <Text style={styles.rowLabel}>{label}</Text>
+                  {label === windowLabel ? null : (
+                    <Text style={styles.qualifier}>{windowLabel}</Text>
+                  )}
+                </View>
+                <Text style={[styles.value, { color: colors[index] }]}>
+                  {formatQuotaValue(reading, valueMode)}
+                </Text>
+              </View>
+              {resetHint === null ? null : <Text style={styles.hint}>{resetHint}</Text>}
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 export function BalanceRow({
   reading,
   styles,
@@ -679,16 +747,33 @@ function ReadingGroups({
         <View key={group.key} style={styles.group}>
           {group.label === null ? null : <Text style={styles.groupLabel}>{group.label}</Text>}
           <View style={styles.readingGrid}>
-            {group.readings.map((reading) => (
-              <View key={reading.id} style={cellStyle}>
-                <ReadingRow
-                  reading={reading}
-                  styles={styles}
-                  theme={theme}
-                  compact={compact}
-                  now={now}
-                  display={display}
-                />
+            {(display.style === "ring"
+              ? pairQuotaRings(group.readings)
+              : group.readings.map((reading) => ({ kind: "single" as const, reading }))
+            ).map((entry) => (
+              <View
+                key={entry.kind === "pair" ? entry.outer.id : entry.reading.id}
+                style={cellStyle}
+              >
+                {entry.kind === "pair" ? (
+                  <PairedQuotaRow
+                    pair={entry}
+                    styles={styles}
+                    theme={theme}
+                    compact={compact}
+                    now={now}
+                    display={display}
+                  />
+                ) : (
+                  <ReadingRow
+                    reading={entry.reading}
+                    styles={styles}
+                    theme={theme}
+                    compact={compact}
+                    now={now}
+                    display={display}
+                  />
+                )}
               </View>
             ))}
           </View>
@@ -1519,6 +1604,11 @@ function UsageLimitsBody({ theme, host, layout }: PluginSurfaceProps) {
       readingCell4: { flexBasis: "25%", maxWidth: "25%", paddingHorizontal: gap / 2 },
       rows: { gap },
       row: { gap: 4 },
+      pairedRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+      pairedRing: { flexShrink: 0, alignItems: "center", justifyContent: "center" },
+      innerRing: { position: "absolute" },
+      pairedDetails: { flex: 1, minWidth: 0, gap: 10 },
+      legendDot: { width: 6, height: 6, borderRadius: 3 },
       rowHeader: {
         flexDirection: "row",
         flexWrap: "wrap",

@@ -104,6 +104,8 @@ An entry naming a preset that does not exist becomes an error row reading `Unkno
 | `dashboard` | boolean                 | no       | `true`   | Whether the provider keeps a card on the dashboard. Absent reads as visible (`true`).           |
 | `pill`      | pill display object     | no       | —        | Shows this provider on the composer rail. Omitted when disabled with all other fields default.  |
 
+Ring cards combine a pool's 5-hour and weekly quotas into concentric rings: 5-hour outside, weekly inside. Each window keeps its own value and reset time. Unpaired quotas keep a single ring.
+
 ### `display.pill`
 
 A composer pill is a glance above the chat prompt: one gauge, one number, and one reading per opted-in provider. A provider stays off the rail until it opts in (`enabled: true`), so installing the plugin does not crowd every composer by default.
