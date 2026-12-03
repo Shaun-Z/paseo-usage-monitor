@@ -718,43 +718,55 @@ describe("createClaudeUsageProbe orchestration (L1 -> L2 -> L3)", () => {
     expect(fetchJson).not.toHaveBeenCalled();
   });
 
-  test("macOS screen lock skips both L2 and L3, returning stale cache or throwing on cold start", async () => {
+  test.each(["stale", "missing"])("macOS screen lock uses L3 with a %s L1 cache", async (cache) => {
     const runCliProbe = vi.fn();
-    const resolve = vi.fn();
-    const fetchJson = vi.fn();
-
-    const warmProbe = createClaudeUsageProbe(
-      makeAdapters(
-        {
-          "/Users/tester/.claude.json": JSON.stringify({
-            oauthAccount: SAMPLE_OAUTH_ACCOUNT,
-            cachedUsageUtilization: {
-              fetchedAtMs: NOW_MS - 90_000,
-              accountUuid: "acct-uuid-1",
-              utilization: SAMPLE_UTILIZATION,
-            },
-          }),
+    const resolve = vi.fn(() => "oauth-token-123");
+    const fetchJson = vi.fn(async () => ({
+      ...SAMPLE_UTILIZATION,
+      five_hour: { ...SAMPLE_UTILIZATION.five_hour, utilization: 42 },
+    }));
+    const files: Record<string, string> = {};
+    if (cache === "stale") {
+      files["/Users/tester/.claude.json"] = JSON.stringify({
+        oauthAccount: SAMPLE_OAUTH_ACCOUNT,
+        cachedUsageUtilization: {
+          fetchedAtMs: NOW_MS - 90_000,
+          accountUuid: "acct-uuid-1",
+          utilization: SAMPLE_UTILIZATION,
         },
-        { isScreenLocked: async () => true, runCliProbe },
-      ),
+      });
+    }
+    const probe = createClaudeUsageProbe(
+      makeAdapters(files, { isScreenLocked: async () => true, runCliProbe }),
     );
 
-    const warmDoc = (await warmProbe(makeContext({ resolve, fetchJson }))) as Record<
-      string,
-      unknown
-    >;
-    expect(warmDoc.sourceLayer).toBe("l1-cache");
+    await expect(probe(makeContext({ resolve, fetchJson }))).resolves.toMatchObject({
+      sourceLayer: "l3-http",
+      five_hour: { utilization: 42 },
+    });
     expect(runCliProbe).not.toHaveBeenCalled();
-    expect(resolve).not.toHaveBeenCalled();
-    expect(fetchJson).not.toHaveBeenCalled();
+    expect(resolve).toHaveBeenCalledWith("token");
+    expect(fetchJson).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer oauth-token-123" }),
+      }),
+    );
+  });
 
-    const coldProbe = createClaudeUsageProbe(
-      makeAdapters({}, { isScreenLocked: async () => true, fileExists: () => false, runCliProbe }),
+  test("macOS screen lock reports missing credentials when L3 cannot authenticate", async () => {
+    const runCliProbe = vi.fn();
+    const fetchJson = vi.fn();
+    const resolve = () => {
+      throw new UsageCredentialMissingError("token", ['keychain "Claude Code-credentials"']);
+    };
+    const probe = createClaudeUsageProbe(
+      makeAdapters({}, { isScreenLocked: async () => true, runCliProbe }),
     );
-    await expect(coldProbe(makeContext({ resolve, fetchJson }))).rejects.toBeInstanceOf(
-      UsageSourceError,
+
+    await expect(probe(makeContext({ resolve, fetchJson }))).rejects.toBeInstanceOf(
+      UsageCredentialMissingError,
     );
-    expect(resolve).not.toHaveBeenCalled();
+    expect(runCliProbe).not.toHaveBeenCalled();
     expect(fetchJson).not.toHaveBeenCalled();
   });
 

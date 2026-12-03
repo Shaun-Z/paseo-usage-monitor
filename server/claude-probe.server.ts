@@ -925,9 +925,9 @@ function isAuthStatus(status: number | null): boolean {
 /**
  * Builds the stateful L1 -> L2 -> L3 Claude usage probe function.
  * - L1: reads `~/.claude.json` (`cachedUsageUtilization`, zero process/network)
- * - L2: spawns `claude --print` `get_usage` probe when L1 is missing/stale
- * - L3: falls back to `/api/oauth/usage` HTTP on missing/unsupported CLI,
- *       transient CLI failures, or explicit manual token configuration
+ * - L2: spawns `claude --print` `get_usage` when L1 is missing/stale and the screen is unlocked
+ * - L3: falls back to `/api/oauth/usage` HTTP when L2 is skipped or fails without a rate limit,
+ *       or when a manual token is configured
  */
 export function createClaudeUsageProbe(
   overrides?: Partial<ClaudeProbeAdapters>,
@@ -1072,12 +1072,7 @@ export function createClaudeUsageProbe(
       );
     }
 
-    if (await adapters.isScreenLocked()) {
-      if (bestCached !== null) return bestCached;
-      throw new UsageSourceError("Claude usage unavailable while macOS screen is locked");
-    }
-
-    if (!l2Disabled) {
+    if (!l2Disabled && !(await adapters.isScreenLocked())) {
       const binaryPath = findClaudeBinary(adapters);
       if (binaryPath === null) {
         l2Disabled = true;
