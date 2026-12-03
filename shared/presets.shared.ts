@@ -107,7 +107,7 @@ const PRESET_DEFINITIONS: Record<string, UsageProvider> = {
     label: "Claude",
     icon: { kind: "monogram", text: "Cl", color: "#D97706" },
     description:
-      "Claude Code session, weekly and per-model limits plus paid extra usage, over the OAuth usage endpoint",
+      "Claude Code session, weekly and per-model limits plus paid extra usage, read from local CLI cache, CLI usage probe, or OAuth fallback",
     // This endpoint was never designed to be polled: Claude Code itself takes
     // quota from rate-limit response headers on ordinary API calls and uses this
     // endpoint only as a seed. Measured live, it answers HTTP 429 with
@@ -174,14 +174,8 @@ const PRESET_DEFINITIONS: Record<string, UsageProvider> = {
       ],
     },
     source: {
-      kind: "http",
-      url: "https://api.anthropic.com/api/oauth/usage",
-      method: "GET",
-      headers: {
-        Authorization: "Bearer ${token}",
-        Accept: "application/json",
-        "anthropic-beta": "oauth-2025-04-20",
-      },
+      kind: "probe",
+      probe: "claude",
     },
     readings: [
       {
@@ -251,15 +245,12 @@ const PRESET_DEFINITIONS: Record<string, UsageProvider> = {
         // where the decimal point goes.
         scale: 0.01,
         usedPath: "spend.used.amount_minor",
-        // No ceiling, by evidence rather than by choice. On the account this
-        // was captured from, `spend.limit`, `spend.cap` and
-        // `extra_usage.monthly_limit` all read null, so no populated ceiling
-        // has ever been seen and nothing here can say whether one arrives as
-        // a bare number or as another minor-unit money object. A guessed path
-        // that mis-scaled by a hundred would draw a confident wrong bar, and
-        // `spend.percent` is a share of that same unseen cap: it reads 0 while
-        // no cap exists, which beside a non-zero amount would say the opposite
-        // of the truth. So this reading reports the amount spent and no more.
+        limitPath: "spend.limit.amount_minor",
+        // The Claude probe normalizes `spend.limit` (from `spend.limit` or
+        // `extra_usage.monthly_limit` scaled by `10^decimal_places`) only when
+        // extra usage is enabled, and emits `null` when disabled so no ceiling
+        // is shown on standard capped accounts. `spend.percent` stays unmapped
+        // because Anthropic reports 0 while extra usage is off.
       },
     ],
   }),

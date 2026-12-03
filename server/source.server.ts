@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { probeAntigravityUsage } from "./antigravity-usage.server";
+import { probeClaudeUsage } from "./claude-probe.server";
 import { probeCodexUsage } from "./codex-probe.server";
 import { type CredentialAdapters, expandPath } from "./credentials.server";
 import { probeGithubCopilotQuota } from "./github-copilot-probe.server";
@@ -11,7 +12,7 @@ import {
   UsageRateLimitedError,
   UsageSourceError,
 } from "./errors.server";
-import type { UsageSource } from "../shared/limits.shared";
+import type { UsageCredentialSource, UsageSource } from "../shared/limits.shared";
 
 type UsageProbeName = Extract<UsageSource, { kind: "probe" }>["probe"];
 type UsageFileSource = Extract<UsageSource, { kind: "file" }>;
@@ -38,6 +39,8 @@ export interface UsageHttpRequest {
 export interface UsageProbeContext {
   resolve(name: string): string;
   fetchJson(request: UsageHttpRequest): Promise<unknown>;
+  resolvedSource?: (name: string) => UsageCredentialSource | undefined;
+  configuredSources?: (name: string) => readonly UsageCredentialSource[];
 }
 
 /**
@@ -56,6 +59,7 @@ export interface UsageSourceAdapters {
    * caller that never configures a probe source needs no stub; a probe source
    * reaching an adapter without one fails as that provider's error, loudly.
    */
+  probeClaude?: (context: UsageProbeContext) => Promise<unknown>;
   probeAntigravity?: () => Promise<unknown>;
   probeGithubCopilot?: () => Promise<unknown>;
   probeCodex?: (context: UsageProbeContext) => Promise<unknown>;
@@ -177,6 +181,7 @@ export function createNodeSourceAdapters(): UsageSourceAdapters {
   return {
     fetchJson: fetchJsonWithNode,
     runCommand: runCommandWithNode,
+    probeClaude: (context) => probeClaudeUsage(context),
     probeAntigravity: probeAntigravityUsage,
     probeGithubCopilot: () => probeGithubCopilotQuota(),
     probeCodex: (context) => probeCodexUsage(context),
@@ -185,6 +190,7 @@ export function createNodeSourceAdapters(): UsageSourceAdapters {
 }
 
 const PROBE_LABELS: Record<UsageProbeName, string> = {
+  claude: "Claude",
   antigravity: "Antigravity",
   "github-copilot": "GitHub Copilot",
   codex: "Codex",
@@ -196,6 +202,10 @@ function probeAdapter(
   adapters: UsageSourceAdapters,
   context: UsageProbeContext | undefined,
 ): (() => Promise<unknown>) | undefined {
+  if (probe === "claude") {
+    const run = adapters.probeClaude;
+    return run === undefined || context === undefined ? undefined : () => run(context);
+  }
   if (probe === "antigravity") return adapters.probeAntigravity;
   if (probe === "github-copilot") return adapters.probeGithubCopilot;
   if (probe === "codex") {
@@ -281,6 +291,10 @@ export async function fetchSourceDocument(
    * error, loudly.
    */
   resolve?: (name: string) => string,
+  probeMeta?: {
+    resolvedSource?: UsageProbeContext["resolvedSource"];
+    configuredSources?: UsageProbeContext["configuredSources"];
+  },
 ): Promise<unknown> {
   if (source.kind === "http") {
     return adapters.fetchJson({
@@ -303,6 +317,13 @@ export async function fetchSourceDocument(
   return runProbe(
     source.probe,
     adapters,
-    resolve === undefined ? undefined : { resolve, fetchJson: adapters.fetchJson },
+    resolve === undefined
+      ? undefined
+      : {
+          resolve,
+          fetchJson: adapters.fetchJson,
+          resolvedSource: probeMeta?.resolvedSource,
+          configuredSources: probeMeta?.configuredSources,
+        },
   );
 }

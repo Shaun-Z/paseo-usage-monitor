@@ -168,7 +168,7 @@ export const UsageFileSourceSchema = z.object({
  */
 export const UsageProbeSourceSchema = z.object({
   kind: z.literal("probe"),
-  probe: z.enum(["antigravity", "github-copilot", "codex", "mimo"]),
+  probe: z.enum(["claude", "antigravity", "github-copilot", "codex", "mimo"]),
 });
 
 export const UsageSourceSchema = z.discriminatedUnion("kind", [

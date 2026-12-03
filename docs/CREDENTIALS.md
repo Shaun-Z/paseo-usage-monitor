@@ -20,7 +20,7 @@ Secrets are never written in `usage-limits.json`. Instead a provider **declares*
 | `keychain`  | `service`, `path`, `expiresAtPath`                      | A JSON path inside a macOS Keychain generic password, read with `security find-generic-password -s <service> -a <macOS username> -w`. |
 | `sqlite`    | `file`, `query`, `path`, `expiresAtPath`, `refreshedBy` | A scalar value or JSON string extracted via SQL query on a local SQLite database.                                                     |
 
-A `keychain` source applies only where the daemon runs on macOS. Elsewhere it is skipped like a missing file, and a chain that fails reports it as `(no Keychain on this host)`. The `claude` preset declares it first because Claude Code on macOS keeps its OAuth pair in `Claude Code-credentials` and only writes `~/.claude/.credentials.json` when the Keychain is unavailable. The file can remain stale while the Keychain item stays fresh.
+A `keychain` source applies only where the daemon runs on macOS. Elsewhere it is skipped like a missing file, and a chain that fails reports it as `(no Keychain on this host)`. The `claude` preset only evaluates this `token` chain (Keychain `Claude Code-credentials`, `.credentials.json`, etc.) on L3 fallback or when a manual `env` / `usage-limits.secrets.json` token is configured — L1 (`~/.claude.json`) and L2 (`claude --print` `get_usage`) avoid touching macOS Keychain from the plugin process. When L3 is used on macOS, Keychain is tried before `~/.claude/.credentials.json` because Claude Code keeps its OAuth pair in Keychain and can leave the file stale.
 
 Both `jsonFile` and `sqlite` expand a leading `~` to the home directory and `${VAR}` from the daemon environment. That is path expansion, and it is the one place `${...}` means an environment variable rather than a declared credential. An unset variable inside a path is an error rather than a silently mangled path.
 
@@ -107,7 +107,7 @@ The stored credential was rejected (HTTP 401), and no earlier reading is stored 
 
 ## Reading Claude quota without a token
 
-`preset: "claude"` reads the OAuth usage endpoint, so it inherits an access token's lifetime: Claude Code refreshes that token whenever it runs, and the card goes stale only if you do not run it for longer than the token lives. There is a second route with no token at all.
+`preset: "claude"` now avoids OAuth HTTP requests whenever L1 (`~/.claude.json` `cachedUsageUtilization`) is fresh or L2 (`claude --print` `get_usage`) succeeds, falling back to `GET https://api.anthropic.com/api/oauth/usage` with stored OAuth credentials only on L3 fallback or manual token override. There is also a purely local file-source route with no probe and no token at all.
 
 Claude Code passes its own `rate_limits` to a **statusline command** on every turn. A command that writes that object to disk turns the quota into a local document, which `preset: "claude-statusline"` reads through a [`file` source](CONFIGURATION.md#kind-file):
 

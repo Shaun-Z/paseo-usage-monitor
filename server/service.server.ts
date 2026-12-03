@@ -309,6 +309,10 @@ export function createUsageService(input: UsageServiceInput): UsageService {
       adapters.source,
       adapters.credentials,
       (name) => resolver.resolve(name),
+      {
+        resolvedSource: (name) => resolver.resolvedSource(name),
+        configuredSources: (name) => provider.credentials[name] ?? [],
+      },
     );
     if (provider.source.kind === "http") throwIfVendorRefused(document, provider.source.failure);
     return document;
@@ -568,7 +572,10 @@ export function createUsageService(input: UsageServiceInput): UsageService {
     },
 
     invalidate(providerIds) {
-      for (const providerId of providerIds) cache.delete(providerId);
+      for (const providerId of providerIds) {
+        cache.delete(providerId);
+        backoff.delete(providerId);
+      }
     },
   };
 }

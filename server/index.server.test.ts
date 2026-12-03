@@ -12,7 +12,7 @@ describe("index.server v0.8 entry point", () => {
       handle: vi.fn((contract) => {
         handledNames.push(contract.name);
       }),
-      on: vi.fn((event) => {
+      addHook: vi.fn((event) => {
         eventHandlers.push(event);
         return () => {};
       }),
@@ -45,7 +45,7 @@ describe("index.server v0.8 entry point", () => {
     ]);
 
     // v0.8 Lifecycle hook
-    expect(eventHandlers).toEqual(["agent.turn_ended"]);
+    expect(eventHandlers).toEqual(["agent.turn.after"]);
 
     // The history view's persisted preferences document.
     expect(registerSettings).toHaveBeenCalledTimes(1);

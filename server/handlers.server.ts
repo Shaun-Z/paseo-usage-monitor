@@ -31,6 +31,7 @@ import {
   type LiveFileTarget,
 } from "./live-file-watch.server";
 import { buildProviderRegistry, type UsageProviderEntry } from "./registry.server";
+import { createClaudeUsageProbe, resolveClaudeConfigJsonPaths } from "./claude-probe.server";
 import { createUsageService, type UsageService } from "./service.server";
 import { createNodeReadingStoreAdapters, createReadingStore } from "./reading-store.server";
 import { createNodeSourceAdapters } from "./source.server";
@@ -41,7 +42,11 @@ type PaseoApi = PluginHandlerContext["paseo"];
 
 const configAdapters = createNodeConfigAdapters();
 const credentialAdapters = createNodeCredentialAdapters();
-const sourceAdapters = createNodeSourceAdapters();
+const claudeProbe = createClaudeUsageProbe();
+const sourceAdapters = {
+  ...createNodeSourceAdapters(),
+  probeClaude: claudeProbe,
+};
 const readingStore = createReadingStore(createNodeReadingStoreAdapters());
 const historyAdapters = createNodeHistoryAdapters();
 const configPath = usageConfigPath(configAdapters);
@@ -75,7 +80,17 @@ function liveFileTargets(entries: readonly UsageProviderEntry[]): LiveFileTarget
   const targets: LiveFileTarget[] = [];
   for (const entry of entries) {
     const provider = entry.provider;
-    if (!provider?.enabled || provider.source?.kind !== "file") continue;
+    if (!provider?.enabled) continue;
+    if (provider.source?.kind === "probe" && provider.source.probe === "claude") {
+      for (const candidate of resolveClaudeConfigJsonPaths({
+        env: credentialAdapters.env,
+        homeDir: credentialAdapters.homeDir,
+      })) {
+        targets.push({ providerId: entry.id, path: candidate });
+      }
+      continue;
+    }
+    if (provider.source?.kind !== "file") continue;
     for (const candidate of provider.source.files) {
       try {
         targets.push({ providerId: entry.id, path: expandPath(candidate, credentialAdapters) });

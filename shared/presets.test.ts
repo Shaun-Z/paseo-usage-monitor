@@ -271,8 +271,9 @@ describe("usage presets", () => {
   test("no verified preset polls api.anthropic.com faster than 30 minutes", () => {
     const anthropic = presetEntries.filter(([, provider]) => {
       const source = provider.source;
-      if (provider.unverified || source?.kind !== "http") return false;
-      return new URL(source.url).hostname === "api.anthropic.com";
+      if (provider.unverified) return false;
+      if (source?.kind === "probe" && source.probe === "claude") return true;
+      return source?.kind === "http" && new URL(source.url).hostname === "api.anthropic.com";
     });
     expect(anthropic.length).toBeGreaterThan(0);
     for (const [id, provider] of anthropic) {
@@ -922,6 +923,34 @@ describe("verified presets resolve their recorded responses", () => {
       // deliberately unmapped: a 0% bar beside a real dollar amount would read
       // as "nothing spent".
       percent: null,
+    });
+  });
+
+  test("claude projects a monthly ceiling for extra usage when spend limit is populated", () => {
+    const baseFixture = RESPONSE_FIXTURES.claude;
+    if (typeof baseFixture !== "object" || baseFixture === null) {
+      throw new Error("Expected claude fixture object");
+    }
+    const readings = project("claude", {
+      ...baseFixture,
+      spend: {
+        enabled: true,
+        used: { amount_minor: 1234, currency: "USD", exponent: 2 },
+        limit: { amount_minor: 10000, currency: "USD", exponent: 2 },
+      },
+    });
+    const extra = readings.find((reading) => reading.id === "extra-usage");
+    expect(extra).toEqual({
+      kind: "quota",
+      id: "extra-usage",
+      label: "Extra usage",
+      group: null,
+      unit: "usd",
+      window: null,
+      used: 12.34,
+      limit: 100,
+      remaining: 87.66,
+      percent: 12.3,
     });
   });
 

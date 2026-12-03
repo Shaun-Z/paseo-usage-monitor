@@ -80,7 +80,7 @@ export default function contribute(server: PluginServerContext) {
     handOffLimitAlertHandler(input, context.paseo),
   );
 
-  const removeTurnListener = server.on("agent.turn_ended", async (event, context) => {
+  const removeTurnListener = server.addHook("agent.turn.after", async (event, context) => {
     if (event.outcome.kind === "canceled") {
       return;
     }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { PluginHandlerContext, PluginLifecycleEvents } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginHookEvents } from "@getpaseo/plugin/server";
 
 // Derived rather than imported: `PaseoApi` lives in `@getpaseo/client`, and the
 // compiler rejects a plugin server bundle that imports that specifier directly.
@@ -38,7 +38,7 @@ import { createNodeConfigAdapters, usageConfigPath, type ConfigAdapters } from "
  * the next start.
  */
 
-export type LimitAlertTurnEvent = PluginLifecycleEvents["agent.turn_ended"];
+export type LimitAlertTurnEvent = PluginHookEvents["agent.turn.after"];
 
 type TimelineItem = LimitAlertTurnEvent["timeline"][number];
 
