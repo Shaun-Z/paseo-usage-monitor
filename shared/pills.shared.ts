@@ -332,6 +332,21 @@ function readingServesLabel(reading: UsagePillReading, label: string): boolean {
   });
 }
 
+function antigravityPool(id: string): "gemini" | "3p" | null {
+  if (id === "bucket-gemini-5h" || id === "bucket-gemini-weekly") return "gemini";
+  if (id === "bucket-3p-5h" || id === "bucket-3p-weekly") return "3p";
+  return null;
+}
+
+function preferredAntigravityPool(readings: readonly UsageReading[]): "gemini" | "3p" | null {
+  const weekly = readings.find(
+    (reading): reading is UsageQuotaReading =>
+      reading.kind === "quota" && reading.id === "bucket-gemini-weekly",
+  );
+  if (weekly === undefined) return null;
+  return (quotaPercentUsed(weekly) ?? 0) >= 100 ? "3p" : "gemini";
+}
+
 /**
  * Without a pinned id the pill tracks the reading that answers "how close am I
  * to running out". A reading whose vendor publishes no ceiling can state an
@@ -367,17 +382,27 @@ export function selectPillReading(
   }
   const measured = candidates.filter((reading) => readingPercentUsed(reading) !== null);
   const pool = measured.length > 0 ? measured : candidates;
+  const preferredPool = preferredAntigravityPool(candidates);
+  // With a shared-pool default, only a named model match overrides it.
+  const modelPool =
+    preferredPool === null
+      ? pool
+      : pool.filter((reading) => reading.kind === "quota" && (reading.models?.length ?? 0) > 0);
   const scopedFor = (candidateModel: string) =>
-    pool.filter((reading) => readingServesModel(reading, candidateModel));
+    modelPool.filter((reading) => readingServesModel(reading, candidateModel));
   // The catalog's display name is the better hint when the id names the
   // orchestrator rather than the pool it bills: try it before the id, which
   // can otherwise match a different pool through a shared word like "pro".
   const labelScoped =
-    modelLabel === null ? [] : pool.filter((reading) => readingServesLabel(reading, modelLabel));
+    modelLabel === null
+      ? []
+      : modelPool.filter((reading) => readingServesLabel(reading, modelLabel));
   const scoped = labelScoped.length > 0 ? labelScoped : model === null ? [] : scopedFor(model);
-  // A session on another harness has no Antigravity model to match. The vendor
-  // keeps the last model its CLI selected, so use that pool's session rather
-  // than whichever pool happens to be closest to empty.
+  if (scoped.length === 0 && preferredPool !== null) {
+    const preferred = pool.filter((reading) => antigravityPool(reading.id) === preferredPool);
+    if (preferred.length > 0) return preferred.reduce(preferredReading);
+  }
+
   const fallback = scoped.length === 0 && fallbackModel !== null ? scopedFor(fallbackModel) : [];
   const chosen = scoped.length > 0 ? scoped : fallback.length > 0 ? fallback : pool;
   const best = chosen.reduce(preferredReading);
@@ -607,7 +632,17 @@ export function usageWindowRows(
       window: reading.kind === "quota" ? reading.window : null,
     });
   }
-  return rows;
+  const preferredPool = preferredAntigravityPool(readings);
+  if (preferredPool === null) return rows;
+
+  // Reorder the two shared pools within their existing slots.
+  const poolRows = rows.filter((row) => antigravityPool(row.id) !== null);
+  poolRows.sort(
+    (left, right) =>
+      Number(antigravityPool(right.id) === preferredPool) -
+      Number(antigravityPool(left.id) === preferredPool),
+  );
+  return rows.map((row) => (antigravityPool(row.id) === null ? row : (poolRows.shift() ?? row)));
 }
 
 export interface ComposerPillEntry {

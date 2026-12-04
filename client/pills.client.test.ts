@@ -113,11 +113,10 @@ describe("contributeComposerPills client lifecycle", () => {
     ]);
     expect(matchingPills[0]?.workspaceId).toBe("wks-1");
 
-    // The host draws the button itself, so what travels with the registration
-    // is the descriptor and the popover it opens.
+    // The host adds no chevron to action buttons.
     expect(matchingPills[0]?.button.title).toBe("Always Usage usage");
     expect(matchingPills[0]?.button.label).toBe("Always Usage · —");
-    expect(matchingPills[0]?.button.behavior.kind).toBe("popover");
+    expect(matchingPills[0]?.button.behavior.kind).toBe("action");
     expect(matchingPills[1]?.button.title).toBe("OpenAI Usage usage");
 
     expect(otherPills.map((p) => p.id)).toEqual(["usage-always-pill"]);

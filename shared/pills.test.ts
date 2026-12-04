@@ -737,6 +737,31 @@ describe("selectPillReading", () => {
     expect(selectPillReading([flash, argon], null, "gemini-5-ultra")).toBe(flash);
   });
 
+  test("defaults to Gemini until its weekly allowance is exhausted", () => {
+    const gemini = quota({ id: "bucket-gemini-5h", percent: 100, models: ["Gemini Flash"] });
+    const weekly = quota({
+      id: "bucket-gemini-weekly",
+      window: { label: "Weekly", resetsAt: null, durationMs: SEVEN_DAYS_MS },
+      used: null,
+      limit: null,
+      remaining: null,
+      percent: 99.9,
+      models: ["Gemini Flash"],
+    });
+    const claude = quota({ id: "bucket-3p-5h", percent: 50, models: ["Claude Opus"] });
+    const readings = [claude, gemini, weekly];
+
+    expect(selectPillReading(readings, null, null, "Claude Opus 5.5")).toBe(gemini);
+    expect(selectPillReading(readings, null, "unknown", "Claude Opus 5.5", "Unknown")).toBe(gemini);
+    expect(selectPillReading(readings, null, "claude-opus-5-5")).toBe(claude);
+    expect(selectPillReading(readings, claude.id)).toBe(claude);
+
+    const exhausted = [claude, gemini, { ...weekly, percent: 100 }];
+    expect(selectPillReading(exhausted, null, null, "Gemini Flash")).toBe(claude);
+    expect(selectPillReading(exhausted, null, "gemini-3.8-flash")).toBe(gemini);
+    expect(selectPillReading([claude, gemini, { ...weekly, percent: null }], null)).toBe(gemini);
+  });
+
   test("a session on another harness falls back to the latest model's pool", () => {
     const gemini = quota({
       id: "gemini-5h",
@@ -996,6 +1021,24 @@ describe("composerPillId", () => {
 });
 
 describe("usageWindowRows", () => {
+  test.each([
+    [99.9, ["bucket-gemini-weekly", "bucket-3p-5h", "bucket-3p-weekly"]],
+    [100, ["bucket-3p-5h", "bucket-3p-weekly", "bucket-gemini-weekly"]],
+  ])("orders the shared pool rows with Gemini weekly at %s%% used", (weeklyPercent, ids) => {
+    const readings = [
+      quota({ id: "bucket-gemini-5h" }),
+      quota({ id: "bucket-gemini-weekly", percent: weeklyPercent }),
+      quota({ id: "bucket-3p-5h" }),
+      quota({ id: "bucket-3p-weekly" }),
+      quota({ id: "bucket-gemini-argon-wtu-weekly" }),
+    ];
+
+    expect(usageWindowRows(readings, "bucket-gemini-5h").map((row) => row.id)).toEqual([
+      ...ids,
+      "bucket-gemini-argon-wtu-weekly",
+    ]);
+  });
+
   test("tells two same-window readings apart by their own labels", () => {
     const rows = usageWindowRows(
       [

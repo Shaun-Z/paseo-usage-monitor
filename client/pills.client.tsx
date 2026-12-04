@@ -1,13 +1,14 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import {
   type PluginButtonContentProps,
+  type PluginButton,
   type PluginButtonIconProps,
   type PluginButtonRegistration,
   type PluginClientContext,
   useRpc,
   usePaseo,
 } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/react-native";
+import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type ComponentType,
@@ -17,6 +18,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   Image,
@@ -65,11 +67,9 @@ import {
 
 /**
  * Usage on the composer rail: the mark the host draws inside each pill, and
- * the card body the host shows when one is pressed. The host owns the
- * pressable, the pill chrome, the anchoring, the containment and the
- * dismissal, so a component here draws the inside of one pill — or the body
- * of its card — and nothing else. Every rule about which reading a pill
- * tracks lives in `pills.shared.ts`.
+ * the usage card that opens when one is pressed. The host draws the button
+ * and the dialog. Every rule about which reading a pill tracks lives in
+ * `pills.shared.ts`.
  *
  * The label is not a component: the host renders one text line from the
  * contribution, so `contributeComposerPills` publishes it through the
@@ -218,8 +218,7 @@ function createPillStyles(theme: PluginTheme, plate: string, size: number): Pill
       borderRadius: MARK_BAR_HEIGHT / 2,
       backgroundColor: plate,
     },
-    // The host draws the popover's own surface around the body, so this only
-    // spaces the rows inside it.
+    // The dialog supplies its own padding around these rows.
     cardBody: { gap: 2 },
     cardTitle: { fontSize: 14, fontWeight: "600", color: foreground },
     cardHeadline: { fontSize: 14, fontWeight: "600", color: foreground },
@@ -259,7 +258,7 @@ function createPillStyles(theme: PluginTheme, plate: string, size: number): Pill
     /**
      * The live capture of the CLI the reader launched. A fixed ceiling rather
      * than a flowing height, so a chatty CLI cannot push the rest of the body
-     * out of the host's popover; the tail is what matters, and it stays in
+     * out of the dialog; the tail is what matters, and it stays in
      * view.
      */
     terminalOutput: {
@@ -345,10 +344,9 @@ function directionalPacePercent(
 }
 
 /**
- * The body a pill's popover shows: the tracked reading in full, then one row
+ * The body a pill's dialog shows: the tracked reading in full, then one row
  * per other window so a weekly allowance is one glance away from a session
- * figure. The host owns the popover's surface, its placement and its
- * dismissal, so this draws the rows and nothing around them.
+ * figure. The dialog supplies the surface and dismissal controls.
  */
 function PillCard({
   provider,
@@ -397,7 +395,7 @@ function PillCard({
   const headlineStyle = useMemo(() => [styles.cardHeadline, { color: tone }], [styles, tone]);
   const trackedWindow = useMemo(() => trackedReadingWindow(provider, metrics), [metrics, provider]);
   /**
-   * Opens this provider's own editor and drops the popover: once the settings
+   * Opens this provider's own editor and closes the dialog: once the settings
    * surface is what the reader is looking at, the card has said its piece.
    */
   const openProviderSettings = useCallback(() => {
@@ -561,11 +559,6 @@ function useProviderRefresh(fetchedAt: string | null): {
       }
     })();
   }, [queryClient, readSnapshot]);
-  const refresh = useCallback(() => {
-    // The host owns the popover, so a press inside the card does not travel
-    // through the pill's own trigger; nothing has to be claimed here.
-    runRefresh();
-  }, [runRefresh]);
   const aged =
     fetchedAt === null || Date.now() - new Date(fetchedAt).getTime() > REFRESH_ON_OPEN_AFTER_MS;
   useEffect(() => {
@@ -575,7 +568,7 @@ function useProviderRefresh(fetchedAt: string | null): {
     // Runs once per open: the card mounts on press and unmounts on close.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return { refreshing, refresh };
+  return { refreshing, refresh: runRefresh };
 }
 
 /**
@@ -1004,6 +997,45 @@ function entryLabel(
   return composerPillLabel(provider, entry.settings, metrics);
 }
 
+function pillAction(target: WantedPill): Pick<PluginButton, "icon" | "behavior"> {
+  const { entry, model, modelLabel, title } = target;
+  const Mark = pillIconFor(entry.providerId, model, modelLabel);
+  const Card = pillContentFor(entry.providerId, model, modelLabel);
+  const listeners = new Set<() => void>();
+  let open = false;
+  const getOpen = () => open;
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  function setOpen(next: boolean): void {
+    if (open === next) return;
+    open = next;
+    for (const listener of listeners) listener();
+  }
+  const dialog = { onOpenChange: setOpen, close: () => setOpen(false) };
+
+  // The host omits the chevron for actions. Mount its dialog alongside the
+  // mark so the action can still show the provider's full usage card.
+  function UsagePillActionIcon(props: PluginButtonIconProps) {
+    const showDetails = useSyncExternalStore(subscribe, getOpen);
+    return (
+      <>
+        <Mark {...props} />
+        {showDetails && (
+          <Modal title={title} open onOpenChange={dialog.onOpenChange}>
+            <Modal.Content>
+              <Card {...props} close={dialog.close} />
+            </Modal.Content>
+          </Modal>
+        )}
+      </>
+    );
+  }
+
+  return { icon: UsagePillActionIcon, behavior: { kind: "action", onPress: () => setOpen(true) } };
+}
+
 /**
  * A pill's live registration with the host. The handle updates the button in
  * place, so a pill whose text changes keeps its identity and its place on the
@@ -1015,7 +1047,7 @@ interface Registration {
   workspaceId: string;
   title: string;
   label: string;
-  /** The agent model the icon and popover were built for. */
+  /** The agent model the icon and detail card were built for. */
   model: string | null;
   /** The catalog label that named its primary pool. */
   modelLabel: string | null;
@@ -1081,7 +1113,7 @@ interface WantedPill {
  * this loop decides which pills exist and what text each one carries.
  */
 export function contributeComposerPills(client: PluginClientContext): () => void {
-  // A popover's content gets theme, host and layout, and no way to open
+  // The card content gets theme, host and layout, and no way to open
   // anything. The client entrypoint is the only place holding that capability,
   // so the card body borrows it from here rather than duplicating navigation.
   clientContext = client;
@@ -1204,13 +1236,7 @@ export function contributeComposerPills(client: PluginClientContext): () => void
       // can change which reading the pill tracks; the icon captures that
       // choice, so the button is rebuilt when either changes.
       if (registration.model !== target.model || registration.modelLabel !== target.modelLabel) {
-        registration.handle.update({
-          icon: pillIconFor(target.entry.providerId, target.model, target.modelLabel),
-          behavior: {
-            kind: "popover",
-            Content: pillContentFor(target.entry.providerId, target.model, target.modelLabel),
-          },
-        });
+        registration.handle.update(pillAction(target));
         registration.model = target.model;
         registration.modelLabel = target.modelLabel;
       }
@@ -1227,13 +1253,7 @@ export function contributeComposerPills(client: PluginClientContext): () => void
         button: {
           title,
           label,
-          icon: pillIconFor(entry.providerId, model, modelLabel),
-          // The host anchors, contains, scrolls and dismisses this popover;
-          // the card draws its body and nothing around it.
-          behavior: {
-            kind: "popover",
-            Content: pillContentFor(entry.providerId, model, modelLabel),
-          },
+          ...pillAction(target),
         },
       });
       registrations.set(key, { handle, workspaceId, title, label, model, modelLabel });
