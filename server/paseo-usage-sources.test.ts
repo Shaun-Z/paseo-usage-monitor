@@ -6,6 +6,7 @@ import { findSvgIconProblem } from "../node_modules/@getpaseo/plugin/dist/icons.
 import type { ConfigAdapters } from "./config.server";
 import type { CredentialAdapters } from "./credentials.server";
 import { UsageRateLimitedError, UsageSourceError } from "./errors.server";
+import { probeMimoUsage } from "./mimo-probe.server";
 import {
   CUSTOM_USAGE_SOURCE_ID,
   NATIVE_PRESET_USAGE_SOURCE_SPECS,
@@ -396,6 +397,55 @@ describe("paseo official usage source fetching and mapping", () => {
         },
       ],
     });
+  });
+
+  test("discovers MiMo from either key alone and fetches through its probe", async () => {
+    const planKey = "tp-mimo-super-secret-value-123456";
+    const requests: { url: string; authorization: string | undefined }[] = [];
+    const fetchJson: UsageSourceAdapters["fetchJson"] = vi.fn(async (request) => {
+      requests.push({ url: request.url, authorization: request.headers?.Authorization });
+      return {
+        plan_code: "pro",
+        auto_renew: true,
+        period: { end_at: "2026-12-31 00:00:00" },
+        quota: { remaining_credits: 750, total_credits: 1000, used_credits: 250 },
+      };
+    });
+    const adapters = makeAdapters({ env: { MIMO_TOKEN_PLAN_API_KEY: planKey }, fetchJson });
+    // The node adapters wire the real probe; the test adapters carry none.
+    adapters.source.probeMimo = (context) => probeMimoUsage(context);
+    const sources = createPaseoUsageSources(adapters);
+    const mimo = sources.find((item) => item.id === "usage-monitor.mimo");
+    expect(mimo).toBeDefined();
+
+    // Only the Token Plan key is set: the PAYG key's absence must not hide it.
+    const accounts = await mimo?.discover({ kind: "global" });
+    expect(accounts).toEqual([
+      {
+        key: "preset.mimo",
+        harness: "Environment",
+        input: { origin: "preset", presetId: "mimo" },
+      },
+    ]);
+    expect(JSON.stringify(accounts)).not.toContain(planKey);
+
+    const report = await mimo?.fetch({ origin: "preset", presetId: "mimo" });
+    expect(requests).toEqual([
+      {
+        url: "https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan",
+        authorization: `Bearer ${planKey}`,
+      },
+    ]);
+    expect(report).toMatchObject({
+      status: "available",
+      balances: [{ id: "credits", remaining: 750, limit: 1000, used: 250, unit: "credits" }],
+    });
+    expect(JSON.stringify(report)).not.toContain(planKey);
+
+    const none = createPaseoUsageSources(makeAdapters()).find(
+      (item) => item.id === "usage-monitor.mimo",
+    );
+    expect(await none?.discover({ kind: "global" })).toEqual([]);
   });
 
   test("maps non-USD balance currency to UsageDetail instead of mislabeling as USD", () => {

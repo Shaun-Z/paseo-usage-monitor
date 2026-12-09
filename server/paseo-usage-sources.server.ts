@@ -81,7 +81,15 @@ export interface NativePresetUsageSourceSpec {
   readonly autoDiscover: boolean;
   /** Model prefixes (before "/") used to match session discovery scopes. */
   readonly modelPrefixes?: readonly string[];
+  /**
+   * How many of the preset's credentials must be present for an account to
+   * exist. "all" is the default; "any" is for a preset whose probe reads
+   * several independent keys and answers for whichever is configured.
+   */
+  readonly credentialMode?: CredentialMode;
 }
+
+type CredentialMode = "all" | "any";
 
 export const NATIVE_PRESET_USAGE_SOURCE_SPECS: readonly NativePresetUsageSourceSpec[] = [
   {
@@ -98,6 +106,17 @@ export const NATIVE_PRESET_USAGE_SOURCE_SPECS: readonly NativePresetUsageSourceS
     label: "DeepSeek pricing",
     icon: "assets/icons/deepseek-rate.svg",
     autoDiscover: false,
+  },
+  {
+    presetId: "mimo",
+    sourceId: `${USAGE_SOURCE_PREFIX}mimo`,
+    label: "MiMo",
+    icon: "assets/icons/mimo.svg",
+    autoDiscover: true,
+    modelPrefixes: ["mimo"],
+    // The PAYG key and the Token Plan key are separate products: either one
+    // alone is an account.
+    credentialMode: "any",
   },
   {
     presetId: "openrouter",
@@ -374,6 +393,31 @@ function detectHarness(probe: CredentialProbeResult): string | undefined {
   return undefined;
 }
 
+/**
+ * `probeCredentials` treats a provider as missing the moment one credential
+ * name has no source. In "any" mode each name is probed on its own, so one
+ * configured key out of several is enough.
+ */
+function probeProviderCredentials(
+  credentials: UsageProvider["credentials"],
+  adapters: CredentialAdapters,
+  mode: CredentialMode,
+): CredentialProbeResult {
+  if (mode === "all") return probeCredentials(credentials, adapters);
+  const resolvedSources: CredentialProbeResult["resolvedSources"] = {};
+  let expiredSource: CredentialProbeResult["expiredSource"] = null;
+  for (const [name, chain] of Object.entries(credentials)) {
+    const probe = probeCredentials({ [name]: chain }, adapters);
+    Object.assign(resolvedSources, probe.resolvedSources);
+    expiredSource ??= probe.expiredSource;
+  }
+  if (Object.keys(resolvedSources).length > 0) {
+    return { status: "resolved", resolvedSources, expiredSource: null };
+  }
+  if (expiredSource !== null) return { status: "expired", resolvedSources, expiredSource };
+  return { status: "missing", resolvedSources, expiredSource: null };
+}
+
 function hasReadableFileSource(provider: UsageProvider, adapters: CredentialAdapters): boolean {
   if (provider.source?.kind !== "file") return false;
   for (const candidate of provider.source.files) {
@@ -392,9 +436,11 @@ function matchesSessionEnv(
   credentials: UsageProvider["credentials"],
   sessionEnv: Record<string, string>,
   hostAdapters: CredentialAdapters,
+  mode: CredentialMode,
 ): boolean {
   const credentialNames = Object.keys(credentials);
   if (credentialNames.length === 0) return false;
+  let matchedAny = false;
   for (const chain of Object.values(credentials)) {
     let matched = false;
     for (const source of chain) {
@@ -406,9 +452,10 @@ function matchesSessionEnv(
         break;
       }
     }
-    if (!matched) return false;
+    if (matched) matchedAny = true;
+    else if (mode === "all") return false;
   }
-  return true;
+  return matchedAny;
 }
 
 function modelPrefix(model: string | undefined): string | undefined {
@@ -641,10 +688,11 @@ function configEntryToAccount(
   sourceLabel: string,
   alwaysLabel: boolean,
   adapters: CredentialAdapters,
+  mode: CredentialMode = "all",
 ): UsageAccount | null {
   const provider = entry.provider;
   if (provider === null || !provider.enabled || isPlaceholderSource(provider)) return null;
-  const probe = probeCredentials(provider.credentials, adapters);
+  const probe = probeProviderCredentials(provider.credentials, adapters, mode);
   const harness =
     detectHarness(probe) ?? (provider.source?.kind === "file" ? "Local file" : "Usage Monitor");
   const showLabel = alwaysLabel || provider.label !== sourceLabel;
@@ -710,7 +758,18 @@ async function fetchResolvedProvider(
         };
       }
       const interpolated = interpolateSource(provider.source, (name) => resolver.resolve(name));
-      document = await fetchSourceDocument(interpolated, adapters.source, adapters.credentials);
+      // A credential-reading probe (MiMo) resolves its own keys by name, so it
+      // gets the resolver the plugin's own dashboard hands it.
+      document = await fetchSourceDocument(
+        interpolated,
+        adapters.source,
+        adapters.credentials,
+        (name) => resolver.resolve(name),
+        {
+          resolvedSource: (name) => resolver.resolvedSource(name),
+          configuredSources: (name) => provider.credentials[name] ?? [],
+        },
+      );
       if (provider.source.kind === "http") {
         throwIfVendorRefused(document, provider.source.failure);
       }
@@ -774,6 +833,7 @@ function createPresetUsageSource(
 ): UsageSourceRegistration {
   const claimedPresets = new Set([spec.presetId, ...(spec.claimPresetIds ?? [])]);
   const prefixSet = new Set(spec.modelPrefixes ?? []);
+  const credentialMode = spec.credentialMode ?? "all";
 
   return {
     id: spec.sourceId,
@@ -787,7 +847,10 @@ function createPresetUsageSource(
           (prefix !== undefined && prefixSet.has(prefix)) || prefixSet.has(scope.provider);
         if (!matches) return [];
         const preset = getUsagePreset(spec.presetId);
-        if (!preset || !matchesSessionEnv(preset.credentials, scope.env, adapters.credentials)) {
+        if (
+          !preset ||
+          !matchesSessionEnv(preset.credentials, scope.env, adapters.credentials, credentialMode)
+        ) {
           return [];
         }
         return [
@@ -808,7 +871,13 @@ function createPresetUsageSource(
 
       const configuredAccounts = matchingEntries
         .map((entry) =>
-          configEntryToAccount(entry, spec.label, matchingEntries.length > 1, adapters.credentials),
+          configEntryToAccount(
+            entry,
+            spec.label,
+            matchingEntries.length > 1,
+            adapters.credentials,
+            credentialMode,
+          ),
         )
         .filter((account): account is UsageAccount => account !== null);
 
@@ -831,7 +900,11 @@ function createPresetUsageSource(
       }
 
       if (Object.keys(preset.credentials).length === 0) return [];
-      const probe = probeCredentials(preset.credentials, adapters.credentials);
+      const probe = probeProviderCredentials(
+        preset.credentials,
+        adapters.credentials,
+        credentialMode,
+      );
       if (probe.status !== "resolved" && probe.status !== "expired") return [];
 
       const harness = detectHarness(probe);

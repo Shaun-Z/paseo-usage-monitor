@@ -38,7 +38,7 @@ It plots **Work** (input + output tokens) by default, with Cached, Total and Cos
 
 **Usage providers** — add, edit, test and remove providers from inside the app instead of hand-writing JSON. It writes the same config file, and a key you type goes into a separate owner-only secrets file rather than into the config. The same surface installs the Claude Code status line hook, which turns the `claude-statusline` preset into a turn-by-turn feed. See [Editing providers from the app](#editing-providers-from-the-app).
 
-**Native Paseo Usage providers** — registers the plugin's non-built-in presets (DeepSeek, OpenRouter, Moonshot, Venice, Novita, DeepInfra, SiliconFlow, StepFun, Z.ai Coding Plan, Zhipu Coding Plan, MiniMax CN, xAI, Vercel AI Gateway, NanoGPT, Poe, Synthetic, Chutes, ZenMux, Claude Statusline) and any custom providers configured in `usage-limits.json` into Paseo's official Usage screen and `paseo usage ls`. Providers that Paseo already ships natively (Claude, Codex, Cursor, Grok, Kimi, MiniMax, OpenCode Go, GitHub Copilot, Antigravity) are skipped to avoid duplicate cards.
+**Native Paseo Usage providers** — registers the plugin's non-built-in presets (DeepSeek, MiMo, OpenRouter, Moonshot, Venice, Novita, DeepInfra, SiliconFlow, StepFun, Z.ai Coding Plan, Zhipu Coding Plan, MiniMax CN, xAI, Vercel AI Gateway, NanoGPT, Poe, Synthetic, Chutes, ZenMux, Claude Statusline) and any custom providers configured in `usage-limits.json` into Paseo's official Usage screen and `paseo usage ls`. Providers that Paseo already ships natively (Claude, Codex, Cursor, Grok, Kimi, MiniMax, OpenCode Go, GitHub Copilot, Antigravity) are skipped to avoid duplicate cards.
 
 ## Install
 
