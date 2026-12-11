@@ -5,6 +5,7 @@ import {
   type PluginButtonIconProps,
   type PluginButtonRegistration,
   type PluginClientContext,
+  type PluginComposerPillItemProps,
   useRpc,
   usePaseo,
 } from "@getpaseo/plugin/client";
@@ -58,12 +59,18 @@ import {
   matchesPillSelection,
   type PillMetrics,
   pillMetrics,
+  type PillRingCell,
+  type PillRingPair,
+  pillRingCells,
+  pillRingPair,
   type ResolvedPillSettings,
   resolvePillSettings,
   selectComposerPills,
   selectPillReading,
   usageWindowRows,
+  withPairedReadout,
 } from "../shared/pills.shared";
+import { railTrackColor, seriesColor } from "../shared/palette.shared";
 
 /**
  * Usage on the composer rail: the mark the host draws inside each pill, and
@@ -94,6 +101,135 @@ const MARK_RADIUS = 4;
 const MARK_TEXT_SIZE = 8;
 /** The bar pinned under the pill's mark. */
 const MARK_BAR_HEIGHT = 3;
+/**
+ * Concentric rings at the 14px slot: the outer ring's 2px stroke leaves a 10px
+ * hole, and an 8px inner ring sits in it with a 1px gap either side. There is
+ * no room left for the provider mark; the label beside it names the pill.
+ */
+const PAIR_STROKE = 2;
+const PAIR_INNER_SIZE = 8;
+/**
+ * The pill the plugin draws itself (Paseo 0.20+) is 32px tall, as the host's
+ * own pill is, because the composer reserves that much room for the rail. A
+ * 26px ring then fills the pill's rounded left cap with a 2px margin, and its
+ * hole is wide enough to hold the provider mark.
+ */
+const RAIL_PILL_HEIGHT = 32;
+const RAIL_RING_SIZE = 26;
+/** A bar or a bare mark has no hole to fill, so it stays closer to text height. */
+const RAIL_MARK_SIZE = 18;
+/**
+ * A pool name is a word or two; past this it ellipsizes, so one provider with
+ * a long pool name cannot stretch its pill across the rail.
+ */
+const RING_NAME_MAX_WIDTH = 88;
+/** At this size a ring has room for a stroke the eye reads as a gauge. */
+const LARGE_RING_SIZE = 20;
+const LARGE_RING_STROKE = 3;
+
+/**
+ * Where the two rings of a pair sit. At the host's 14px slot there is no room
+ * for a mark; at the plugin's own 26px the inner ring's hole holds one.
+ */
+function pairGeometry(size: number): { stroke: number; inner: number; mark: number } {
+  if (size >= LARGE_RING_SIZE) {
+    const stroke = PAIR_STROKE;
+    // A 1px gap between the rings, and 2px around the mark.
+    const inner = size - 2 * stroke - 2;
+    return { stroke, inner, mark: inner - 2 * stroke - 4 };
+  }
+  return {
+    stroke: Math.max(1, Math.round((size * PAIR_STROKE) / MARK_SLOT)),
+    inner: Math.max(4, Math.round((size * PAIR_INNER_SIZE) / MARK_SLOT)),
+    mark: 0,
+  };
+}
+/** Below this a mark is a smudge, so the pair draws without one. */
+const MIN_PAIR_MARK = 8;
+
+/**
+ * Both rings of a paired pill, coloured as the dashboard colours them: the
+ * outer in the accent, the inner in the second series colour, either one
+ * turning amber or red on its own usage.
+ */
+function PairedPillRings({
+  pair,
+  size,
+  failed,
+  theme,
+  mark,
+}: {
+  pair: PillRingPair;
+  size: number;
+  failed: boolean;
+  theme: PluginTheme;
+  mark: { icon: UsageIcon | null; label: string; color: string };
+}) {
+  const { stroke, inner: innerSize, mark: markSize } = pairGeometry(size);
+  const box = useMemo<{ outer: ViewStyle; inner: ViewStyle; mark: ViewStyle }>(
+    () => ({
+      outer: {
+        width: size,
+        height: size,
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+      },
+      inner: { position: "absolute" },
+      mark: { position: "absolute" },
+    }),
+    [size],
+  );
+  const markStyles = useMemo(
+    () =>
+      markSize >= MIN_PAIR_MARK
+        ? createMarkStyles(markSize, theme.colors.surface2, theme.colors.foreground)
+        : null,
+    [markSize, theme],
+  );
+  const danger = theme.colors.statusDanger;
+  const rings = [
+    {
+      ring: pair.outer,
+      ringSize: size,
+      color: failed ? danger : usageTone(pair.outer.percentUsed, theme),
+      name: "Outer 5h",
+    },
+    {
+      ring: pair.inner,
+      ringSize: innerSize,
+      color: failed ? danger : usageTone(pair.inner.percentUsed, theme, seriesColor(theme, 1, 3)),
+      name: "Inner weekly",
+    },
+  ];
+  return (
+    <View style={box.outer}>
+      {rings.map(({ ring, ringSize, color, name }, index) => (
+        <View key={ring.readingId} style={index === 0 ? undefined : box.inner}>
+          <UsageMeter
+            percentUsed={ring.percentUsed}
+            percentFilled={ring.percentFilled}
+            pacePercent={null}
+            style={RAIL_METER_STYLE}
+            scale="rail"
+            ringSize={ringSize}
+            ringStroke={stroke}
+            trackColor={railTrackColor(theme)}
+            toneColor={color}
+            accessibilityLabel={`${name}: ${Math.round(ring.percentFilled)}%`}
+            theme={theme}
+            compact
+          />
+        </View>
+      ))}
+      {markStyles === null ? null : (
+        <View style={box.mark}>
+          <PillMark {...mark} styles={markStyles} />
+        </View>
+      )}
+    </View>
+  );
+}
 
 interface MarkStyles {
   /** The slot this mark draws in, so an icon can size itself to it. */
@@ -792,16 +928,31 @@ function pillVariantKey(
   providerId: string,
   model: string | null,
   modelLabel: string | null,
+  readingId: string | null,
 ): string {
-  return `${providerId}\u0000${model ?? ""}\u0000${modelLabel ?? ""}`;
+  return `${providerId}\u0000${model ?? ""}\u0000${modelLabel ?? ""}\u0000${readingId ?? ""}`;
+}
+
+/**
+ * A ring pill on the self-drawn rail stands for one ring, so it pins that
+ * ring's reading over whatever the provider's settings would pick.
+ */
+function pillSettingsFor(
+  provider: UsageProviderSnapshot | null,
+  readingId: string | null,
+): ResolvedPillSettings | null {
+  const settings = provider === null ? null : resolvePillSettings(provider.display);
+  if (settings === null || readingId === null) return settings;
+  return { ...settings, reading: readingId };
 }
 
 export function pillIconFor(
   providerId: string,
   model: string | null = null,
   modelLabel: string | null = null,
+  readingId: string | null = null,
 ): ComponentType<PluginButtonIconProps> {
-  const key = pillVariantKey(providerId, model, modelLabel);
+  const key = pillVariantKey(providerId, model, modelLabel, readingId);
   const existing = pillIcons.get(key);
   if (existing !== undefined) {
     return existing;
@@ -817,7 +968,7 @@ export function pillIconFor(
       refetchOnWindowFocus: Platform.OS === "web",
     });
     const provider = findProvider(data?.providers, providerId);
-    const settings = provider === null ? null : resolvePillSettings(provider.display);
+    const settings = pillSettingsFor(provider, readingId);
     const reading =
       provider === null || settings === null
         ? null
@@ -829,16 +980,21 @@ export function pillIconFor(
             modelLabel,
           );
     const metrics = reading === null || settings === null ? null : pillMetrics(reading, settings);
+    const pair =
+      provider === null || settings === null
+        ? null
+        : pillRingPair(provider.readings, metrics?.readingId ?? null, settings);
     // The tone carries the provider's own health, so a failed fetch reads as
     // danger whatever the last number said.
     const tone =
       provider?.status === "error" ? theme.colors.statusDanger : pillTone(metrics, theme);
     const styles = useMemo(() => createPillStyles(theme, tone, size), [theme, tone, size]);
-    const mark = {
-      icon: provider?.icon ?? null,
-      label: provider?.label ?? providerId,
-      color: tone,
-    };
+    const markIcon = provider?.icon ?? null;
+    const markLabel = provider?.label ?? providerId;
+    const mark = useMemo(
+      () => ({ icon: markIcon, label: markLabel, color: tone }),
+      [markIcon, markLabel, tone],
+    );
     /**
      * A provider that has not opted onto the rail, one set to no gauge, or a
      * reading with no ceiling to draw: the mark alone still says which
@@ -852,6 +1008,17 @@ export function pillIconFor(
     ) {
       return <PillMark {...mark} styles={styles.mark} />;
     }
+    if (pair !== null) {
+      return (
+        <PairedPillRings
+          pair={pair}
+          size={size}
+          failed={provider?.status === "error"}
+          theme={theme}
+          mark={mark}
+        />
+      );
+    }
     if (settings.style === "ring") {
       return (
         <View style={styles.ring}>
@@ -861,7 +1028,9 @@ export function pillIconFor(
             pacePercent={null}
             style={RAIL_METER_STYLE}
             scale="rail"
-            trackColor={theme.colors.surface0}
+            ringSize={size}
+            ringStroke={size >= LARGE_RING_SIZE ? LARGE_RING_STROKE : undefined}
+            trackColor={railTrackColor(theme)}
             theme={theme}
             compact
           />
@@ -894,8 +1063,9 @@ export function pillContentFor(
   providerId: string,
   model: string | null = null,
   modelLabel: string | null = null,
+  readingId: string | null = null,
 ): ComponentType<PluginButtonContentProps> {
-  const key = pillVariantKey(providerId, model, modelLabel);
+  const key = pillVariantKey(providerId, model, modelLabel, readingId);
   const existing = pillContents.get(key);
   if (existing !== undefined) {
     return existing;
@@ -909,7 +1079,7 @@ export function pillContentFor(
       refetchOnWindowFocus: Platform.OS === "web",
     });
     const provider = findProvider(data?.providers, providerId);
-    const settings = provider === null ? null : resolvePillSettings(provider.display);
+    const settings = pillSettingsFor(provider, readingId);
     const reading =
       provider === null || settings === null
         ? null
@@ -994,7 +1164,15 @@ function entryLabel(
     modelLabel,
   );
   const metrics = reading === null ? null : pillMetrics(reading, entry.settings);
-  return composerPillLabel(provider, entry.settings, metrics);
+  const paired =
+    metrics === null
+      ? null
+      : withPairedReadout(
+          metrics,
+          pillRingPair(provider.readings, metrics.readingId, entry.settings),
+          entry.settings,
+        );
+  return composerPillLabel(provider, entry.settings, paired);
 }
 
 function pillAction(target: WantedPill): Pick<PluginButton, "icon" | "behavior"> {
@@ -1100,6 +1278,12 @@ interface WantedPill {
   agentId: string;
   workspaceId: string;
   entry: ComposerPillEntry;
+  /**
+   * The rings this pill stacks, on the self-drawn rail, each named by its
+   * pool. Empty for a provider with no ring to draw, which shows its mark and
+   * readout instead.
+   */
+  rings: readonly PillRingCell[];
   title: string;
   label: string;
   model: string | null;
@@ -1117,6 +1301,16 @@ export function contributeComposerPills(client: PluginClientContext): () => void
   // anything. The client entrypoint is the only place holding that capability,
   // so the card body borrows it from here rather than duplicating navigation.
   clientContext = client;
+  // Paseo 0.20 lets a plugin draw the whole pill; older hosts draw it from a
+  // 14px icon and a line of text.
+  const pillItems = typeof client.addComposerPillItem === "function";
+  const removePillItem = pillItems
+    ? client.addComposerPillItem({
+        id: RAIL_ITEM_ID,
+        title: "Usage",
+        Component: UsageRailItem,
+      })
+    : undefined;
   const selectionByAgent = new Map<string, AgentSelection>();
   const registrations = new Map<string, Registration>();
   let entries: ComposerPillEntry[] = [];
@@ -1212,8 +1406,14 @@ export function contributeComposerPills(client: PluginClientContext): () => void
           ),
           model: selection.model,
           modelLabel,
+          rings: [],
         });
       }
+    }
+    if (pillItems) {
+      publishRail([...wanted.values()].map((pill) => withRings(pill, providers)));
+      void ensureCatalogs();
+      return;
     }
     for (const [key, registration] of registrations) {
       const target = wanted.get(key);
@@ -1399,7 +1599,275 @@ export function contributeComposerPills(client: PluginClientContext): () => void
       registration.handle.remove();
     }
     registrations.clear();
+    removePillItem?.();
+    publishRail([]);
   };
+}
+
+/** The one composer pill item; it draws every usage pill of the agent it sits under. */
+const RAIL_ITEM_ID = "usage";
+
+/**
+ * The pills each agent's rail shows, published by the control loop for the
+ * item to draw. An agent whose pills did not change keeps its array, so only
+ * the rails that changed re-render.
+ */
+let railPills = new Map<string, readonly WantedPill[]>();
+const railListeners = new Set<() => void>();
+const NO_PILLS: readonly WantedPill[] = [];
+
+/**
+ * A ring provider stacks every ring it has in its one pill, each named by its
+ * pool with no number: the ring already says how full it is. A provider with
+ * no ring to draw keeps its mark-and-number pill.
+ */
+function withRings(pill: WantedPill, providers: readonly UsageProviderSnapshot[]): WantedPill {
+  const provider = findProvider(providers, pill.entry.providerId);
+  if (provider === null) return pill;
+  const rings = pillRingCells(provider.readings, pill.entry.settings);
+  return rings.length === 0 ? pill : { ...pill, rings };
+}
+
+function railPillKey(pill: WantedPill): string {
+  return JSON.stringify([
+    pill.entry.providerId,
+    pill.rings,
+    pill.workspaceId,
+    pill.title,
+    pill.label,
+    pill.model,
+    pill.modelLabel,
+    pill.entry.settings,
+  ]);
+}
+
+function samePills(left: readonly WantedPill[], right: readonly WantedPill[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((pill, index) => {
+      const other = right[index];
+      return other !== undefined && railPillKey(pill) === railPillKey(other);
+    })
+  );
+}
+
+function publishRail(wanted: Iterable<WantedPill>): void {
+  const grouped = new Map<string, WantedPill[]>();
+  for (const pill of wanted) {
+    const list = grouped.get(pill.agentId) ?? [];
+    list.push(pill);
+    grouped.set(pill.agentId, list);
+  }
+  const next = new Map<string, readonly WantedPill[]>();
+  let changed = grouped.size !== railPills.size;
+  for (const [agentId, pills] of grouped) {
+    const previous = railPills.get(agentId);
+    if (previous !== undefined && samePills(previous, pills)) {
+      next.set(agentId, previous);
+    } else {
+      next.set(agentId, pills);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  railPills = next;
+  for (const listener of railListeners) listener();
+}
+
+function subscribeRail(listener: () => void): () => void {
+  railListeners.add(listener);
+  return () => railListeners.delete(listener);
+}
+
+/** What the rail under one agent shows. Exported for tests. */
+export function composerRailPills(agentId: string): readonly WantedPill[] {
+  return railPills.get(agentId) ?? NO_PILLS;
+}
+
+function UsageRailItem(props: PluginComposerPillItemProps) {
+  const { agentId } = props;
+  const getPills = useCallback(() => composerRailPills(agentId), [agentId]);
+  const pills = useSyncExternalStore(subscribeRail, getPills, getPills);
+  const row = useMemo<ViewStyle>(
+    () => ({ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }),
+    [],
+  );
+  const rowRef = useRef<View>(null);
+  const hasPills = pills.length > 0;
+  useEffect(() => (hasPills ? wheelScrollsTrack(rowRef.current) : undefined), [hasPills]);
+  if (!hasPills) return null;
+  // One line, never wrapped: the composer reserves one line for its track. The
+  // host's track is itself a sideways scroller that already settles touch
+  // swipes against the panes around it, so the pills sit in it as they are; a
+  // scroller of our own would take those swipes from it.
+  return (
+    <View ref={rowRef} style={row}>
+      {pills.map((pill) => (
+        <UsageRailPill key={pill.entry.providerId} pill={pill} {...props} />
+      ))}
+    </View>
+  );
+}
+
+/** The host's composer track scroller, by the test id Paseo gives it. */
+const TRACK_SCROLLER_SELECTOR = '[data-testid="composer-track-scroll"]';
+/** Pixels per line when a wheel reports lines rather than pixels. */
+const WHEEL_LINE_PX = 16;
+
+/**
+ * On the web a mouse wheel only scrolls vertically, so the host's sideways
+ * track would not move under it. This turns a vertical wheel over the track
+ * into sideways scroll, and lets it fall through to the page once the track
+ * is at that end or has nothing to scroll. A trackpad's sideways swipe is
+ * already horizontal and is left alone, as is any wheel the host handled.
+ */
+function wheelScrollsTrack(row: View | null): (() => void) | undefined {
+  if (Platform.OS !== "web" || row === null) return undefined;
+  const element = row as unknown as HTMLElement;
+  if (typeof element.closest !== "function") return undefined;
+  const track = element.closest<HTMLElement>(TRACK_SCROLLER_SELECTOR);
+  if (track === null) return undefined;
+  const onWheel = (event: WheelEvent) => {
+    if (event.defaultPrevented || event.ctrlKey) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    const room = track.scrollWidth - track.clientWidth;
+    if (room <= 0) return;
+    const delta = event.deltaMode === 1 ? event.deltaY * WHEEL_LINE_PX : event.deltaY;
+    const next = Math.min(room, Math.max(0, track.scrollLeft + delta));
+    if (next === track.scrollLeft) return;
+    event.preventDefault();
+    track.scrollLeft = next;
+  };
+  track.addEventListener("wheel", onWheel, { passive: false });
+  return () => track.removeEventListener("wheel", onWheel);
+}
+
+interface RailPillStyles {
+  body: ViewStyle;
+  bodyRing: ViewStyle;
+  bodyRings: ViewStyle;
+  ringCell: ViewStyle;
+  ringName: TextStyle;
+  bodyActive: ViewStyle;
+  label: TextStyle;
+}
+
+/**
+ * The host pill's own measurements — 32px tall, fully rounded, 12px sides —
+ * so the plugin's pills sit beside Paseo's without looking foreign. A ring
+ * pill drops its left padding to 2px so the ring nests in the rounded cap.
+ */
+function createRailPillStyles(theme: PluginTheme): RailPillStyles {
+  return {
+    body: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      height: RAIL_PILL_HEIGHT,
+      maxWidth: 200,
+      paddingHorizontal: 12,
+      borderRadius: RAIL_PILL_HEIGHT / 2,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      backgroundColor: theme.colors.surface1,
+    },
+    bodyRing: {
+      paddingLeft: (RAIL_PILL_HEIGHT - 2 - RAIL_RING_SIZE) / 2,
+      gap: 6,
+    },
+    /** Rings side by side at the one pill height, each name right of its ring. */
+    bodyRings: { gap: 10, maxWidth: undefined },
+    ringCell: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 },
+    ringName: {
+      fontSize: 13,
+      color: theme.colors.foregroundMuted,
+      maxWidth: RING_NAME_MAX_WIDTH,
+    },
+    bodyActive: { backgroundColor: theme.colors.surface2 },
+    label: { fontSize: 13, color: theme.colors.foregroundMuted, flexShrink: 1 },
+  };
+}
+
+function UsageRailPill({
+  pill,
+  theme,
+  host,
+  layout,
+  workspaceId,
+  agentId,
+}: PluginComposerPillItemProps & { pill: WantedPill }) {
+  const { entry, model, modelLabel, title, label, rings } = pill;
+  const [hovered, setHovered] = useState(false);
+  const [open, setOpen] = useState(false);
+  const Mark = pillIconFor(entry.providerId, model, modelLabel);
+  // A stacked pill's card opens on its first ring; the card lists the rest.
+  const Card = pillContentFor(entry.providerId, model, modelLabel, rings[0]?.readingId ?? null);
+  const styles = useMemo(() => createRailPillStyles(theme), [theme]);
+  const ring = entry.settings.style === "ring";
+  const context = { context: "agent" as const, workspaceId, agentId };
+  const close = useCallback(() => setOpen(false), []);
+  const show = useCallback(() => setOpen(true), []);
+  const hoverIn = useCallback(() => setHovered(true), []);
+  const hoverOut = useCallback(() => setHovered(false), []);
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        onPress={show}
+        onHoverIn={hoverIn}
+        onHoverOut={hoverOut}
+        style={[
+          styles.body,
+          ring && styles.bodyRing,
+          rings.length > 1 && styles.bodyRings,
+          (hovered || open) && styles.bodyActive,
+        ]}
+      >
+        {rings.length > 0 ? (
+          rings.map((cell) => {
+            const RingMark = pillIconFor(entry.providerId, model, modelLabel, cell.readingId);
+            return (
+              <View key={cell.readingId} style={styles.ringCell}>
+                <RingMark
+                  theme={theme}
+                  host={host}
+                  layout={layout}
+                  {...context}
+                  size={RAIL_RING_SIZE}
+                  color={theme.colors.foregroundMuted}
+                />
+                <Text numberOfLines={1} style={styles.ringName}>
+                  {cell.name}
+                </Text>
+              </View>
+            );
+          })
+        ) : (
+          <>
+            <Mark
+              theme={theme}
+              host={host}
+              layout={layout}
+              {...context}
+              size={ring ? RAIL_RING_SIZE : RAIL_MARK_SIZE}
+              color={theme.colors.foregroundMuted}
+            />
+            <Text numberOfLines={1} style={styles.label}>
+              {label}
+            </Text>
+          </>
+        )}
+      </Pressable>
+      {open && (
+        <Modal title={title} open onOpenChange={setOpen}>
+          <Modal.Content>
+            <Card theme={theme} host={host} layout={layout} {...context} close={close} />
+          </Modal.Content>
+        </Modal>
+      )}
+    </>
+  );
 }
 
 /**

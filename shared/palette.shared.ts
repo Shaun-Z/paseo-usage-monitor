@@ -155,6 +155,46 @@ export function relativeLuminance(color: string): number {
   );
 }
 
+/**
+ * `weight` of the way from `from` to `to`, channel by channel. A colour this
+ * cannot read as hex leaves `fallback`, so a theme in another notation still
+ * gets something drawable.
+ */
+export function mixColors(from: string, to: string, weight: number, fallback: string): string {
+  const start = parseHexColor(from);
+  const end = parseHexColor(to);
+  if (start === null || end === null) return fallback;
+  const share = clamp(weight, 0, 1);
+  const channel = (a: number, b: number) => a + (b - a) * share;
+  return formatHex({
+    red: channel(start.red, end.red),
+    green: channel(start.green, end.green),
+    blue: channel(start.blue, end.blue),
+  });
+}
+
+/** The least contrast an empty rail ring keeps against either pill shade. */
+const RAIL_TRACK_CONTRAST = 1.6;
+const RAIL_TRACK_WEIGHTS = [0.35, 0.45, 0.55, 0.65, 0.75];
+
+/**
+ * The empty part of a gauge on the composer rail. The pill is `surface1`, or
+ * `surface2` while hovered, and both sit close to `surface0`, so a spent ring
+ * drawn on any surface colour vanished. The track moves from the pill colour
+ * toward the muted text colour only as far as it needs to stand out from both
+ * shades, so it never competes with the fill.
+ */
+export function railTrackColor(theme: PluginTheme): string {
+  const { surface1, surface2, foregroundMuted, border } = theme.colors;
+  let track = border;
+  for (const weight of RAIL_TRACK_WEIGHTS) {
+    track = mixColors(surface1, foregroundMuted, weight, border);
+    const weakest = Math.min(contrastRatio(track, surface1), contrastRatio(track, surface2));
+    if (weakest >= RAIL_TRACK_CONTRAST) return track;
+  }
+  return track;
+}
+
 /** WCAG 2.1 contrast ratio, 1:1 for a colour against itself and 21:1 for black on white. */
 export function contrastRatio(left: string, right: string): number {
   const leftLuminance = relativeLuminance(left);

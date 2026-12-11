@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import {
   composerPillLabel,
+  composerRailPills,
   contributeComposerPills,
   TERMINAL_REFRESH_IDLE,
   terminalRefreshReducer,
@@ -57,6 +58,131 @@ function mockSnapshot(providers: Partial<UsageProviderSnapshot>[]): unknown[] {
     ...p,
   }));
 }
+
+describe("contributeComposerPills on a host with composer pill items", () => {
+  test("registers one item and publishes each agent's pills for it to draw", async () => {
+    const providers = mockSnapshot([
+      {
+        providerId: "openai-pill",
+        label: "OpenAI Usage",
+        display: {
+          pill: pill({
+            enabled: true,
+            visibility: "matching",
+            matchRules: [{ harness: "omp", provider: "openai" }],
+          }),
+        },
+      },
+      {
+        providerId: "always-pill",
+        label: "Always Usage",
+        display: { pill: pill({ enabled: true, visibility: "always" }) },
+      },
+    ]);
+    const client = createMockClientContext(providers, false, true);
+    client.simulateAgentAdded({
+      id: "agent-matching",
+      workspaceId: "wks-1",
+      provider: "omp",
+      model: "openai/gpt-5",
+    });
+    client.simulateAgentAdded({
+      id: "agent-other",
+      workspaceId: "wks-2",
+      provider: "omp",
+      model: "anthropic/claude-3-5-sonnet",
+    });
+
+    const stop = contributeComposerPills(client);
+    expect(client.registeredPillItems.map((item) => item.id)).toEqual(["usage"]);
+
+    await vi.waitFor(() => expect(composerRailPills("agent-matching")).toHaveLength(2));
+    // The plugin draws the pills itself, so it registers no host buttons.
+    expect(client.registeredPills).toHaveLength(0);
+    expect(
+      composerRailPills("agent-matching").map((entry) => [entry.entry.providerId, entry.label]),
+    ).toEqual([
+      ["always-pill", "Always Usage · —"],
+      ["openai-pill", "OpenAI Usage · —"],
+    ]);
+    expect(composerRailPills("agent-other").map((entry) => entry.entry.providerId)).toEqual([
+      "always-pill",
+    ]);
+
+    // An unchanged refresh keeps the same array, so the rail does not re-render.
+    const before = composerRailPills("agent-matching");
+    client.simulateAgentAdded({
+      id: "agent-other",
+      workspaceId: "wks-2",
+      provider: "omp",
+      model: "anthropic/claude-3-5-sonnet",
+    });
+    expect(composerRailPills("agent-matching")).toBe(before);
+
+    client.simulateAgentRemoved("agent-other");
+    await vi.waitFor(() => expect(composerRailPills("agent-other")).toHaveLength(0));
+
+    stop();
+    expect(client.registeredPillItems).toHaveLength(0);
+    expect(composerRailPills("agent-matching")).toHaveLength(0);
+  });
+});
+
+describe("ring pills on a host with composer pill items", () => {
+  test("stacks a provider's rings in its one pill, named by pool; others keep their number", async () => {
+    const week = { label: "Weekly", resetsAt: null, durationMs: 604_800_000 };
+    const session = { label: "Session", resetsAt: null, durationMs: 18_000_000 };
+    const pooled = (id: string, group: string, window: typeof week, percent: number) => ({
+      ...quota(0),
+      id,
+      group,
+      window,
+      percent,
+    });
+    const providers = mockSnapshot([
+      {
+        providerId: "antigravity",
+        label: "Antigravity",
+        display: { style: "ring", pill: pill({ style: "ring" }) },
+        readings: [
+          pooled("gemini-5h", "Gemini Models", session, 0),
+          pooled("gemini-week", "Gemini Models", week, 100),
+          pooled("3p-5h", "Claude/GPT", session, 0),
+          pooled("3p-week", "Claude/GPT", week, 0),
+        ],
+      },
+      {
+        providerId: "deepseek",
+        label: "DeepSeek",
+        display: { pill: pill({ style: "bar", label: "none", readout: "percent" }) },
+        readings: [quota(25)],
+      },
+    ]);
+    const client = createMockClientContext(providers, false, true);
+    client.simulateAgentAdded({ id: "agent-1", workspaceId: "wks-1", provider: "omp" });
+
+    const stop = contributeComposerPills(client);
+    await vi.waitFor(() => expect(composerRailPills("agent-1")).toHaveLength(2));
+    expect(
+      composerRailPills("agent-1").map((entry) => [
+        entry.entry.providerId,
+        entry.rings.map((cell) => [cell.readingId, cell.name]),
+        entry.label,
+      ]),
+    ).toEqual([
+      [
+        "antigravity",
+        [
+          ["gemini-5h", "Gemini"],
+          ["3p-5h", "Claude/GPT"],
+        ],
+        "Antigravity · 0%/100%",
+      ],
+      ["deepseek", [], "25%"],
+    ]);
+    stop();
+  });
+});
 
 describe("contributeComposerPills client lifecycle", () => {
   test("seeds pills from existing agent directory on startup", async () => {

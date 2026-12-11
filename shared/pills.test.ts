@@ -14,11 +14,14 @@ import {
   isDashboardVisible,
   matchesPillSelection,
   pillMetrics,
+  pillRingCells,
+  pillRingPair,
   type ResolvedPillSettings,
   resolvePillSettings,
   selectComposerPills,
   selectPillReading,
   usageWindowRows,
+  withPairedReadout,
 } from "./pills.shared";
 
 const FIVE_HOURS_MS = 18_000_000;
@@ -1133,5 +1136,107 @@ describe("usageWindowRows", () => {
     const blank = quota({ id: "blank", percent: null, used: null, limit: null, remaining: null });
 
     expect(usageWindowRows([blank], null)).toEqual([]);
+  });
+});
+
+describe("pillRingPair", () => {
+  const session = quota({ id: "session", percent: 34 });
+  const weekly = quota({
+    id: "weekly",
+    label: "Weekly",
+    percent: 79,
+    window: { label: "Weekly", resetsAt: "2026-09-10T00:00:00.000Z", durationMs: SEVEN_DAYS_MS },
+  });
+  const scopedWeekly = quota({
+    id: "weekly-fable",
+    label: "Weekly",
+    models: ["fable"],
+    percent: 6,
+    window: { label: "Weekly", resetsAt: "2026-09-10T00:00:00.000Z", durationMs: SEVEN_DAYS_MS },
+  });
+  const readings = [session, weekly, scopedWeekly];
+
+  test("pairs a ring pill's window with its pool sibling, 5h outside", () => {
+    const ring = settings({ style: "ring" });
+    const expected = {
+      outer: { readingId: "session", percentUsed: 34, percentFilled: 34 },
+      inner: { readingId: "weekly", percentUsed: 79, percentFilled: 79 },
+    };
+    expect(pillRingPair(readings, "session", ring)).toEqual(expected);
+    expect(pillRingPair(readings, "weekly", ring)).toEqual(expected);
+  });
+
+  test("draws headroom when the pill counts what is left", () => {
+    const pair = pillRingPair(readings, "session", settings({ style: "ring", value: "remaining" }));
+    expect(pair?.outer.percentFilled).toBe(66);
+    expect(pair?.inner.percentFilled).toBe(21);
+    expect(pair?.inner.percentUsed).toBe(79);
+  });
+
+  test("stays single for a bar pill, an unpaired window, or no tracked reading", () => {
+    expect(pillRingPair(readings, "session", settings({ style: "bar" }))).toBeNull();
+    expect(pillRingPair(readings, "weekly-fable", settings({ style: "ring" }))).toBeNull();
+    expect(pillRingPair(readings, null, settings({ style: "ring" }))).toBeNull();
+  });
+
+  test("states both rings in a percent readout and leaves an amount alone", () => {
+    const ring = settings({ style: "ring", readout: "percent" });
+    const pair = pillRingPair(readings, "session", ring);
+    expect(withPairedReadout(pillMetrics(session, ring), pair, ring).readout).toBe("34%/79%");
+
+    const amount = settings({ style: "ring", readout: "amount" });
+    const metrics = pillMetrics(session, amount);
+    expect(withPairedReadout(metrics, pillRingPair(readings, "session", amount), amount)).toBe(
+      metrics,
+    );
+  });
+});
+
+describe("pillRingCells", () => {
+  const week = { label: "Weekly", resetsAt: null, durationMs: SEVEN_DAYS_MS };
+  const session = { label: "Session", resetsAt: null, durationMs: FIVE_HOURS_MS };
+  const ring = settings({ style: "ring" });
+
+  test("splits each pool into its own ring, named by the pool", () => {
+    const readings = [
+      quota({ id: "requests", group: "Every client", percent: null, used: 3, limit: null }),
+      quota({ id: "gemini-5h", group: "Gemini Models", window: session, percent: 0 }),
+      quota({ id: "gemini-week", group: "Gemini Models", window: week, percent: 100 }),
+      quota({ id: "3p-5h", group: "Claude/GPT", window: session, percent: 0 }),
+      quota({ id: "3p-week", group: "Claude/GPT", window: week, percent: 0 }),
+    ];
+    expect(pillRingCells(readings, ring)).toEqual([
+      { readingId: "gemini-5h", readingIds: ["gemini-5h", "gemini-week"], name: "Gemini" },
+      { readingId: "3p-5h", readingIds: ["3p-5h", "3p-week"], name: "Claude/GPT" },
+    ]);
+  });
+
+  test("names an ungrouped pair All and a lone gauge by its group or label", () => {
+    const readings = [
+      quota({ id: "session", window: session, percent: 45 }),
+      quota({ id: "weekly", label: "Weekly", window: week, percent: 41 }),
+      quota({ id: "fable", label: "Weekly · Fable", group: "Fable", window: week, percent: 11 }),
+      balance({ id: "credits", label: "Credits" }),
+      balance({ id: "banked", label: "Banked", total: null, percentRemaining: null }),
+    ];
+    expect(pillRingCells(readings, ring).map((cell) => [cell.readingId, cell.name])).toEqual([
+      ["session", "All"],
+      ["fable", "Fable"],
+      ["credits", "Credits"],
+    ]);
+  });
+
+  test("keeps only the pinned ring, and draws none for a bar pill", () => {
+    const readings = [
+      quota({ id: "session", window: session, percent: 45 }),
+      quota({ id: "weekly", label: "Weekly", window: week, percent: 41 }),
+      balance({ id: "credits" }),
+    ];
+    expect(
+      pillRingCells(readings, settings({ style: "ring", reading: "weekly" })).map(
+        (cell) => cell.readingId,
+      ),
+    ).toEqual(["session"]);
+    expect(pillRingCells(readings, settings({ style: "bar" }))).toEqual([]);
   });
 });

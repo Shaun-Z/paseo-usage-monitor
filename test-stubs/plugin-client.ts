@@ -68,8 +68,12 @@ export function settingsRpc(id: string) {
   };
 }
 
+type RegisteredPillItem = Parameters<PluginClientContext["addComposerPillItem"]>[0];
+
 export interface MockClientContext extends PluginClientContext {
   registeredPills: RegisteredPill[];
+  /** Composer pill items, recorded only when the mock acts as a host that has them. */
+  registeredPillItems: RegisteredPillItem[];
   simulateAgentAdded: (agent: Partial<PaseoAgent> & { id: string; workspaceId: string }) => void;
   simulateAgentRemoved: (agentId: string) => void;
   /** Drops an agent from the directory without delivering an update. */
@@ -87,8 +91,11 @@ export interface MockClientContext extends PluginClientContext {
 export function createMockClientContext(
   initialProviders: unknown[] = [],
   legacy = false,
+  /** Act as a 0.20+ host that offers `addComposerPillItem`. */
+  pillItems = false,
 ): MockClientContext {
   const registeredPills: RegisteredPill[] = [];
+  const registeredPillItems: RegisteredPillItem[] = [];
   const agentSubscribers = new Set<(update: PaseoAgentUpdate) => void>();
   const agents = new Map<string, PaseoAgent>();
   let currentProviders = initialProviders;
@@ -109,6 +116,21 @@ export function createMockClientContext(
 
   const mock: MockClientContext = {
     registeredPills,
+    registeredPillItems,
+
+    // A host older than 0.20 has no pill items; the plugin feature-detects it.
+    addComposerPillItem: (pillItems
+      ? (contribution: RegisteredPillItem) => {
+          registeredPillItems.push(contribution);
+          return () => {
+            const index = registeredPillItems.indexOf(contribution);
+            if (index >= 0) registeredPillItems.splice(index, 1);
+          };
+        }
+      : undefined) as unknown as PluginClientContext["addComposerPillItem"],
+    addAction: () => () => {},
+    addKeybinding: () => () => {},
+    workspaceLayout: (() => ({})) as unknown as PluginClientContext["workspaceLayout"],
 
     addComposerPill(contribution: RegisteredPill): PluginButtonRegistration {
       registeredPills.push(contribution);

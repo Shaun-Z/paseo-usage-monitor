@@ -109,15 +109,12 @@ The rail directly above the chat composer displays compact usage pills for quick
 
 A provider stays off the rail until it opts in. Turn a provider on in **Usage providers** under **Composer pill** using the **Show as pill above the composer** switch, or set `"display": { "pill": { "enabled": true } }` in `usage-limits.json`. Visibility is independently switchable for both surfaces in the editor via two toggle switches: **Show on dashboard** (controls the dashboard card, on by default) and **Show as pill above the composer** (controls the rail pill).
 
-Each pill tracks one reading from that provider:
+The pill's look is fixed, and the editor offers three settings: the switch, the style, and the rail order.
 
-- **Three styles** — dial gauge (`ring`), left-to-right bar (`bar`), or the provider mark alone (`none`), drawn into the pill's small icon slot. An omitted style inherits the card meter shape.
-- **Used vs remaining** — counts consumed quota (`used`) or headroom left (`remaining`). An omitted direction inherits the card direction.
-- **Tracked reading** — automatic selection tracks the shortest resetting quota window (the five-hour session quota), falling back to a balance reading when no quota exists. A specific reading mapping can also be pinned.
-- **Text label** — off by default (the brand mark already identifies the pill), with choices for provider name or reading label when turned on.
-- **When it shows** — **Always show**, or **Match the agent**. Matching keeps the pill on the composers whose agent it belongs to: a Claude pill above Claude Code chats, a Codex pill above Codex ones, chosen by harness, model vendor, or model pattern. See [Matching the agent's harness and model](docs/CONFIGURATION.md#matching-the-agents-harness-and-model).
-- **Host-owned trigger** — the rail hands each pill a trigger the host renders and owns, and the pill always draws its icon with one line of text beside it, so nothing collapses away on a narrow pane.
-- **Compact pill buttons** — each pill shows its icon and readout without an arrow. Pressing it opens the provider's detail card in a Paseo dialog.
+- **Rings** — the pill holds every pool with a percentage, each as a ring with the provider logo in its centre and a short pool name beside it (`Gemini`, `Claude/GPT`, `Credits`). A pool's 5-hour and weekly windows share one ring pair, 5-hour outside.
+- **Logo + number** — the provider logo and one figure, a percentage where the reading has a ceiling and an amount where it does not.
+- **One line** — the pills sit in Paseo's own composer track, which scrolls sideways when they outgrow the pane. Pressing a pill opens the provider's detail card in a Paseo dialog.
+- **Advanced options in the config file** — used vs remaining, a pinned reading, text labels and readouts, and showing a pill only on matching agents are still read from `usage-limits.json`; see [Configuration](docs/CONFIGURATION.md). The editor keeps whatever is stored there when it saves.
 - **Turn-ended auto-refresh** — on Paseo v0.8, the daemon lifecycle hook automatically triggers a background quota refresh when an agent turn ends, keeping readings current without waiting for the poll interval.
 - **Refresh via terminal** — when a card names the CLI that owns its stale credential, a **Refresh via terminal** action runs that CLI for you, live, right there in the card. See [Refresh via terminal](docs/CREDENTIALS.md#refresh-via-terminal) for what it does and does not do.
 

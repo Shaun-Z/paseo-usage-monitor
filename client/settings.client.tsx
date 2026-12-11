@@ -316,14 +316,6 @@ interface ActionButtonProps {
   icon?: string;
 }
 
-interface PillMatchRuleEditorProps {
-  rule: PillMatchRuleDraft;
-  index: number;
-  disabled: boolean;
-  dispatch: Dispatch<EditorAction>;
-  styles: SettingsStyles;
-}
-
 interface ProviderCardProps {
   id: string;
   entry: UsageProviderOverride;
@@ -370,14 +362,6 @@ interface ReadingKindChoiceProps {
 interface UnitChoiceProps {
   unit: string;
   reading: ReadingDraft;
-  dispatch: Dispatch<EditorAction>;
-  styles: SettingsStyles;
-}
-
-interface PillReadingChoiceProps {
-  reading: ReadingDraft;
-  selected: boolean;
-  disabled: boolean;
   dispatch: Dispatch<EditorAction>;
   styles: SettingsStyles;
 }
@@ -1180,100 +1164,6 @@ function Field({
     </View>
   );
 }
-function PillMatchRuleEditor({
-  rule,
-  index,
-  disabled,
-  dispatch,
-  styles,
-}: PillMatchRuleEditorProps) {
-  const changeHarness = useCallback(
-    (value: string) =>
-      dispatch({ type: "pill-match-rule-field", key: rule.key, field: "harness", value }),
-    [dispatch, rule.key],
-  );
-  const changeProvider = useCallback(
-    (value: string) =>
-      dispatch({ type: "pill-match-rule-field", key: rule.key, field: "provider", value }),
-    [dispatch, rule.key],
-  );
-  const changeModel = useCallback(
-    (value: string) =>
-      dispatch({ type: "pill-match-rule-field", key: rule.key, field: "model", value }),
-    [dispatch, rule.key],
-  );
-  const remove = useCallback(
-    () => dispatch({ type: "remove-pill-match-rule", key: rule.key }),
-    [dispatch, rule.key],
-  );
-  return (
-    <View style={styles.reading}>
-      <View style={styles.sectionHeader}>
-        <Text style={styles.label}>Rule {index + 1}</Text>
-        <ActionButton
-          label="Remove"
-          accessibilityLabel={`Remove pill rule ${index + 1}`}
-          onPress={remove}
-          disabled={disabled}
-          styles={styles}
-          tone="danger"
-          icon="Trash2"
-        />
-      </View>
-      <Field
-        label="Harness"
-        value={rule.harness}
-        onChangeText={changeHarness}
-        placeholder="e.g. omp or claude|codex"
-        disabled={disabled}
-        styles={styles}
-      />
-      <Field
-        label="Provider"
-        value={rule.provider}
-        onChangeText={changeProvider}
-        placeholder="e.g. openai or anthropic|claude"
-        disabled={disabled}
-        styles={styles}
-      />
-      <Field
-        label="Model pattern"
-        value={rule.model}
-        onChangeText={changeModel}
-        placeholder="e.g. gpt-* or gpt-6|gpt-6-mini"
-        disabled={disabled}
-        styles={styles}
-      />
-    </View>
-  );
-}
-
-function PillReadingChoice({
-  reading,
-  selected,
-  disabled,
-  dispatch,
-  styles,
-}: PillReadingChoiceProps) {
-  const readingId = reading.id.trim();
-  const select = useCallback(
-    () => dispatch({ type: "pill-reading", value: readingId }),
-    [dispatch, readingId],
-  );
-  const baseLabel = reading.label.trim() || readingId || "Reading";
-  const windowLabel = reading.windowLabel.trim();
-  const label = windowLabel !== "" ? `${baseLabel} (${windowLabel})` : baseLabel;
-  return (
-    <Choice
-      label={label}
-      selected={selected}
-      disabled={disabled || readingId === ""}
-      onPress={select}
-      styles={styles}
-    />
-  );
-}
-
 function Choice({ label, selected, onPress, styles, disabled = false }: ChoiceProps) {
   let accessibilityState = selected ? ACCESS_SELECTED : ACCESS_UNSELECTED;
   if (disabled) {
@@ -1918,8 +1808,6 @@ function ProviderEditor({
   const pillThumbColor = editor.pillEnabled
     ? theme.colors.accentForeground
     : theme.colors.foregroundMuted;
-  const pillTextThumbColor =
-    editor.pillLabel !== "none" ? theme.colors.accentForeground : theme.colors.foregroundMuted;
 
   const toggleDashboardVisible = useCallback(
     (value: boolean) => dispatch({ type: "dashboard-visible", value }),
@@ -1949,65 +1837,14 @@ function ProviderEditor({
     (value: boolean) => dispatch({ type: "pill-enabled", value }),
     [dispatch],
   );
-  const choosePillAlways = useCallback(
-    () => dispatch({ type: "pill-visibility", value: "always" }),
-    [dispatch],
-  );
-  const choosePillMatching = useCallback(
-    () => dispatch({ type: "pill-visibility", value: "matching" }),
-    [dispatch],
-  );
-  const suggestPillMatchRules = useCallback(
-    () => dispatch({ type: "suggest-pill-match-rules" }),
-    [dispatch],
-  );
-  const addPillMatchRule = useCallback(() => dispatch({ type: "add-pill-match-rule" }), [dispatch]);
   const choosePillStyleRing = useCallback(
     () => dispatch({ type: "pill-style", value: "ring" }),
     [dispatch],
   );
-  const choosePillStyleBar = useCallback(
-    () => dispatch({ type: "pill-style", value: "bar" }),
-    [dispatch],
-  );
-  const choosePillStyleNone = useCallback(
+  // "none" is the logo and its figure with no gauge; a stored "bar" still reads
+  // as this choice, and keeps its bar until the user picks again.
+  const choosePillStyleMark = useCallback(
     () => dispatch({ type: "pill-style", value: "none" }),
-    [dispatch],
-  );
-  const choosePillValueUsed = useCallback(
-    () => dispatch({ type: "pill-value", value: "used" }),
-    [dispatch],
-  );
-  const choosePillValueRemaining = useCallback(
-    () => dispatch({ type: "pill-value", value: "remaining" }),
-    [dispatch],
-  );
-  const choosePillReadingAutomatic = useCallback(
-    () => dispatch({ type: "pill-reading", value: "" }),
-    [dispatch],
-  );
-  const togglePillText = useCallback(
-    (value: boolean) => dispatch({ type: "pill-label", value: value ? "provider" : "none" }),
-    [dispatch],
-  );
-  const choosePillLabelProvider = useCallback(
-    () => dispatch({ type: "pill-label", value: "provider" }),
-    [dispatch],
-  );
-  const choosePillLabelReading = useCallback(
-    () => dispatch({ type: "pill-label", value: "reading" }),
-    [dispatch],
-  );
-  const choosePillReadoutPercent = useCallback(
-    () => dispatch({ type: "pill-readout", value: "percent" }),
-    [dispatch],
-  );
-  const choosePillReadoutAmount = useCallback(
-    () => dispatch({ type: "pill-readout", value: "amount" }),
-    [dispatch],
-  );
-  const choosePillReadoutNone = useCallback(
-    () => dispatch({ type: "pill-readout", value: "none" }),
     [dispatch],
   );
   const changePillOrder = useCallback(
@@ -2228,196 +2065,28 @@ function ProviderEditor({
                   accessibilityLabel="Show as pill above the composer"
                 />
               </View>
-              <Text style={styles.label}>Pill visibility</Text>
-              <View style={styles.wrapRow}>
-                <Choice
-                  label="Always show"
-                  selected={editor.pillVisibility === "always"}
-                  disabled={!editor.pillEnabled || saving}
-                  onPress={choosePillAlways}
-                  styles={styles}
-                />
-                <Choice
-                  label="Match the agent"
-                  selected={editor.pillVisibility === "matching"}
-                  disabled={!editor.pillEnabled || saving}
-                  onPress={choosePillMatching}
-                  styles={styles}
-                />
-              </View>
-              {editor.pillVisibility === "matching" ? (
-                <View style={styles.paths}>
-                  <Text style={styles.muted}>
-                    Blank fields mean any value. Each row must contain at least one field. Fields
-                    within a row use AND. Rows use OR. No matching row hides the pill.
-                  </Text>
-                  <Text style={styles.muted}>
-                    Harness is the agent harness, such as claude, codex, or omp. Provider matches
-                    the vendor before the first slash in the agent model. Model patterns match the
-                    part after that slash, or the whole unqualified model. Matching ignores case. *
-                    matches any run of characters, and | tries several alternatives, e.g.
-                    &quot;anthropic|claude&quot; or &quot;gpt-*&quot;.
-                  </Text>
-                  <Text style={styles.muted}>
-                    Rules read each agent's current harness and model. A model you pick in the
-                    composer updates the agent, and the pills follow it.
-                  </Text>
-                  {(editor.pillMatchRules ?? []).map((rule, index) => (
-                    <PillMatchRuleEditor
-                      key={rule.key}
-                      rule={rule}
-                      index={index}
-                      disabled={!editor.pillEnabled || saving}
-                      dispatch={dispatch}
-                      styles={styles}
-                    />
-                  ))}
-                  {(editor.pillMatchRules?.length ?? 0) === 0 ? (
-                    <Text style={styles.warning}>No rules: this pill stays hidden.</Text>
-                  ) : null}
-                  <View style={styles.wrapRow}>
-                    <ActionButton
-                      label="Add rule"
-                      onPress={addPillMatchRule}
-                      disabled={!editor.pillEnabled || saving}
-                      styles={styles}
-                      icon="Plus"
-                    />
-                    <ActionButton
-                      label="Use suggested rules"
-                      onPress={suggestPillMatchRules}
-                      disabled={!editor.pillEnabled || saving}
-                      styles={styles}
-                    />
-                  </View>
-                  <Text style={styles.muted}>
-                    Suggested rules use the selected preset, or the provider id for a custom
-                    provider. They replace the current rules.
-                  </Text>
-                </View>
-              ) : null}
               <Text style={styles.label}>Pill style</Text>
               <View style={styles.wrapRow}>
                 <Choice
-                  label="Ring"
+                  label="Rings"
                   selected={editor.pillStyle === "ring"}
                   disabled={!editor.pillEnabled}
                   onPress={choosePillStyleRing}
                   styles={styles}
                 />
                 <Choice
-                  label="Bar"
-                  selected={editor.pillStyle === "bar"}
+                  label="Logo + number"
+                  selected={editor.pillStyle !== "ring"}
                   disabled={!editor.pillEnabled}
-                  onPress={choosePillStyleBar}
+                  onPress={choosePillStyleMark}
                   styles={styles}
                 />
-                <Choice
-                  label="Number only"
-                  selected={editor.pillStyle === "none"}
-                  disabled={!editor.pillEnabled}
-                  onPress={choosePillStyleNone}
-                  styles={styles}
-                />
-              </View>
-              <Text style={styles.label}>Pill quota reads</Text>
-              <View style={styles.wrapRow}>
-                <Choice
-                  label="Used"
-                  selected={editor.pillValue === "used"}
-                  disabled={!editor.pillEnabled}
-                  onPress={choosePillValueUsed}
-                  styles={styles}
-                />
-                <Choice
-                  label="Remaining"
-                  selected={editor.pillValue === "remaining"}
-                  disabled={!editor.pillEnabled}
-                  onPress={choosePillValueRemaining}
-                  styles={styles}
-                />
-              </View>
-              <Text style={styles.label}>Tracked reading</Text>
-              <View style={styles.wrapRow}>
-                <Choice
-                  label="Automatic"
-                  selected={editor.pillReading === ""}
-                  disabled={!editor.pillEnabled}
-                  onPress={choosePillReadingAutomatic}
-                  styles={styles}
-                />
-                {editor.readings.map((reading) => (
-                  <PillReadingChoice
-                    key={reading.key}
-                    reading={reading}
-                    selected={editor.pillReading !== "" && editor.pillReading === reading.id.trim()}
-                    disabled={!editor.pillEnabled}
-                    dispatch={dispatch}
-                    styles={styles}
-                  />
-                ))}
               </View>
               <Text style={styles.muted}>
-                Automatic tracks the shortest quota window (the session figure), falling back to a
-                balance.
+                Rings puts every pool with a percentage in the pill, each named beside its ring.
+                Logo + number shows the provider logo and one figure. Other pill options are kept in
+                usage-limits.json.
               </Text>
-              <View style={styles.switchRow}>
-                <View style={styles.grow}>
-                  <Text style={styles.label}>Pill text</Text>
-                  <Text style={styles.muted}>
-                    Display a text label beside the gauge (off by default)
-                  </Text>
-                </View>
-                <Switch
-                  value={editor.pillLabel !== "none"}
-                  onValueChange={togglePillText}
-                  trackColor={switchTrackColor}
-                  thumbColor={pillTextThumbColor}
-                  disabled={!editor.pillEnabled}
-                  accessibilityLabel="Pill text"
-                />
-              </View>
-              <Text style={styles.label}>Label text</Text>
-              <View style={styles.wrapRow}>
-                <Choice
-                  label="Provider name"
-                  selected={editor.pillLabel === "provider"}
-                  disabled={!editor.pillEnabled || editor.pillLabel === "none"}
-                  onPress={choosePillLabelProvider}
-                  styles={styles}
-                />
-                <Choice
-                  label="Reading name"
-                  selected={editor.pillLabel === "reading"}
-                  disabled={!editor.pillEnabled || editor.pillLabel === "none"}
-                  onPress={choosePillLabelReading}
-                  styles={styles}
-                />
-              </View>
-              <Text style={styles.label}>Pill readout</Text>
-              <View style={styles.wrapRow}>
-                <Choice
-                  label="Percentage"
-                  selected={editor.pillReadout === "percent"}
-                  disabled={!editor.pillEnabled}
-                  onPress={choosePillReadoutPercent}
-                  styles={styles}
-                />
-                <Choice
-                  label="Amount"
-                  selected={editor.pillReadout === "amount"}
-                  disabled={!editor.pillEnabled}
-                  onPress={choosePillReadoutAmount}
-                  styles={styles}
-                />
-                <Choice
-                  label="None"
-                  selected={editor.pillReadout === "none"}
-                  disabled={!editor.pillEnabled}
-                  onPress={choosePillReadoutNone}
-                  styles={styles}
-                />
-              </View>
               <Field
                 label="Rail order (optional number)"
                 value={editor.pillOrder}

@@ -8,6 +8,7 @@ import type {
   UsageReading,
   UsageWindow,
 } from "./limits.shared";
+import { pairQuotaRings } from "./quota-rings.shared";
 
 /**
  * The composer rail is a glance, not a screen. Everything here answers one
@@ -550,6 +551,122 @@ export function pillMetrics(
     windowLabel,
     resetsAt: window?.resetsAt ?? null,
   };
+}
+
+export interface PillRing {
+  readingId: string;
+  /** 0-100 consumed: drives the ring's tone whichever way it is drawn. */
+  percentUsed: number;
+  /** 0-100 the ring draws, in the configured direction. */
+  percentFilled: number;
+}
+
+/** The two windows of one pool, drawn concentric like the dashboard's pair. */
+export interface PillRingPair {
+  /** The 5-hour window. */
+  outer: PillRing;
+  /** The weekly window. */
+  inner: PillRing;
+}
+
+/**
+ * A ring pill tracking a 5h or weekly window draws its sibling window too,
+ * with the rule the dashboard pairs by, so the rail and the card agree. Null
+ * when the pill is not a ring or the tracked reading has no unambiguous
+ * partner (a model-scoped weekly, a balance, a lone window).
+ */
+export function pillRingPair(
+  readings: readonly UsageReading[],
+  trackedReadingId: string | null,
+  settings: ResolvedPillSettings,
+): PillRingPair | null {
+  if (settings.style !== "ring" || trackedReadingId === null) return null;
+  const pair = pairQuotaRings(readings).find(
+    (entry) =>
+      entry.kind === "pair" &&
+      (entry.outer.id === trackedReadingId || entry.inner.id === trackedReadingId),
+  );
+  if (pair === undefined || pair.kind !== "pair") return null;
+  const ring = (reading: UsageQuotaReading & { percent: number }): PillRing => ({
+    readingId: reading.id,
+    percentUsed: reading.percent,
+    percentFilled: settings.value === "used" ? reading.percent : 100 - reading.percent,
+  });
+  return { outer: ring(pair.outer), inner: ring(pair.inner) };
+}
+
+/** One ring a ring-style provider puts on the rail: a 5h/weekly pair or a lone gauge. */
+export interface PillRingCell {
+  /** The reading the pill pins; for a pair, its 5h window. */
+  readingId: string;
+  /** Every reading the ring draws, so a pinned id can find its cell. */
+  readingIds: readonly string[];
+  /** The short pool name the pill shows in place of a number: "Gemini", "Credits". */
+  name: string;
+}
+
+/**
+ * A vendor's group names the pool ("Gemini Models", "Claude/GPT"); the
+ * trailing "Models" says nothing a pill has room for.
+ */
+function shortPoolName(group: string): string {
+  return group.replace(/\s+models?$/i, "").trim() || group;
+}
+
+/**
+ * The rings a ring-style provider draws, one pill each, in reading order: an
+ * unambiguous 5h/weekly pair is one ring, and every other reading with a
+ * percentage to draw is its own. A reading with no ceiling has no ring and no
+ * pill. A pinned reading keeps only the ring that holds it.
+ *
+ * A grouped ring is named by its pool; an ungrouped pair is the provider's
+ * general allowance, "All"; an ungrouped lone gauge keeps its own label.
+ */
+export function pillRingCells(
+  readings: readonly UsageReading[],
+  settings: ResolvedPillSettings,
+): PillRingCell[] {
+  if (settings.style !== "ring") return [];
+  const cells: PillRingCell[] = [];
+  for (const entry of pairQuotaRings(readings)) {
+    if (entry.kind === "pair") {
+      const { outer, inner } = entry;
+      const group = outer.group ?? inner.group;
+      cells.push({
+        readingId: outer.id,
+        readingIds: [outer.id, inner.id],
+        name: group === null ? "All" : shortPoolName(group),
+      });
+      continue;
+    }
+    const reading = entry.reading;
+    if (!isPillReading(reading) || readingPercentUsed(reading) === null) continue;
+    cells.push({
+      readingId: reading.id,
+      readingIds: [reading.id],
+      name: reading.group === null ? reading.label : shortPoolName(reading.group),
+    });
+  }
+  const pinned = settings.reading;
+  if (pinned === null) return cells;
+  const held = cells.filter((cell) => cell.readingIds.includes(pinned));
+  return held.length > 0 ? held : cells;
+}
+
+/**
+ * A paired pill's text states both rings, outer first, as the dashboard does:
+ * "34%/79%". Only a percent readout changes; an amount names one reading and
+ * stays the tracked one's.
+ */
+export function withPairedReadout(
+  metrics: PillMetrics,
+  pair: PillRingPair | null,
+  settings: ResolvedPillSettings,
+): PillMetrics {
+  if (pair === null || settings.readout !== "percent") return metrics;
+  const outer = Math.round(pair.outer.percentFilled);
+  const inner = Math.round(pair.inner.percentFilled);
+  return { ...metrics, readout: `${outer}%/${inner}%` };
 }
 
 export interface UsageWindowRow {

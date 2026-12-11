@@ -3,6 +3,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import {
   childColor,
   contrastRatio,
+  mixColors,
+  railTrackColor,
   relativeLuminance,
   seriesColor,
   seriesPalette,
@@ -480,5 +482,24 @@ describe("childColor", () => {
       const children = [0, 1, 2, 3].map((index) => childColor(parent, index, 4));
       expect(new Set(children).size).toBe(4);
     }
+  });
+});
+
+describe("rail ring track", () => {
+  test("mixes channel by channel and falls back when a colour is not hex", () => {
+    expect(mixColors("#000000", "#ffffff", 0.5, "x")).toBe("#808080");
+    expect(mixColors("#102030", "#102030", 0.4, "x")).toBe("#102030");
+    expect(mixColors("rgb(0,0,0)", "#ffffff", 0.5, "#123456")).toBe("#123456");
+  });
+
+  test.each(FIXTURES)("%s: an empty ring stands out from both pill shades", (_name, host) => {
+    const track = railTrackColor(host);
+    for (const surface of [host.colors.surface1, host.colors.surface2]) {
+      expect(contrastRatio(track, surface)).toBeGreaterThanOrEqual(1.6);
+    }
+    // Still a track, not a second fill: well short of the muted text itself.
+    expect(contrastRatio(track, host.colors.surface1)).toBeLessThan(
+      contrastRatio(host.colors.foregroundMuted, host.colors.surface1),
+    );
   });
 });
